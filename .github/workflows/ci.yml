@@ -2,6 +2,7 @@ name: CI
 
 on:
   push:
+    branches: [main]
   pull_request:
 
 permissions:
@@ -10,15 +11,23 @@ permissions:
 jobs:
   test:
     strategy:
+      fail-fast: false
       matrix:
-        os: [ubuntu-latest, macos-latest]
+        include:
+          - os: ubuntu-latest
+            go-version: 1.22.x
+          - os: ubuntu-latest
+            go-version: stable
+          - os: macos-latest
+            go-version: stable
+    name: test (${{ matrix.os }}, Go ${{ matrix.go-version }})
     runs-on: ${{ matrix.os }}
     steps:
-      - uses: actions/checkout@v4
-      - uses: actions/setup-go@v5
+      - uses: actions/checkout@v7
+      - uses: actions/setup-go@v7
         with:
-          go-version-file: go.mod
-          cache: true
+          go-version: ${{ matrix.go-version }}
+          cache: false
       - run: go test -race ./...
       - run: go vet ./...
       - run: go build ./cmd/codex-remote
