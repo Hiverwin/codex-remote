@@ -120,7 +120,7 @@ func remoteCommand(cfg config.Config, proxyURL string, needsAdapter bool, codexC
 	if needsAdapter {
 		prefix += "\"$HOME/.local/share/codex-remote/ensure-adapter.sh\" && "
 	}
-	command := "exec env"
+	command := `exec env PATH="$HOME/.local/bin:$PATH"`
 	if proxyURL != "" {
 		command += " HTTP_PROXY=" + shellQuote(proxyURL)
 		command += " HTTPS_PROXY=" + shellQuote(proxyURL)

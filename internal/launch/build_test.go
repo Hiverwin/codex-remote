@@ -97,6 +97,28 @@ func TestBuildSSHArgsAddsSandboxOverrideOnlyWhenConfigured(t *testing.T) {
 	}
 }
 
+func TestRemoteCodexPrefersUserLocalBinary(t *testing.T) {
+	t.Parallel()
+
+	cfg := config.Config{
+		Target: sshcmd.Target{User: "root", Host: "example.com", Port: 22},
+		Plan:   route.Plan{Mode: route.DirectRemote},
+	}
+	for name, build := range map[string]func(config.Config) ([]string, error){
+		"open":       BuildSSHArgs,
+		"app-server": BuildAppServerSSHArgs,
+	} {
+		args, err := build(cfg)
+		if err != nil {
+			t.Fatalf("%s: %v", name, err)
+		}
+		remote := args[len(args)-1]
+		if !strings.Contains(remote, `PATH="$HOME/.local/bin:$PATH"`) {
+			t.Errorf("%s does not prefer ~/.local/bin: %q", name, remote)
+		}
+	}
+}
+
 func TestBuildSSHArgsRejectsTamperedTargetAndPort(t *testing.T) {
 	t.Parallel()
 

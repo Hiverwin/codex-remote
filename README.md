@@ -76,7 +76,7 @@ curl -fsSL https://raw.githubusercontent.com/Hiverwin/codex-remote/main/scripts/
 
 ```bash
 curl -fsSL https://raw.githubusercontent.com/Hiverwin/codex-remote/main/scripts/install.sh \
-  | CODEX_REMOTE_VERSION=1.0.0-rc.1 sh
+  | CODEX_REMOTE_VERSION=1.0.0-rc.3 sh
 ```
 
 安装脚本会校验 Release 中的 SHA-256。Windows 用户可以从 Release 下载对应 `.zip`。

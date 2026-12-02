@@ -34,7 +34,7 @@ const helpText = `codex-remote — 在远程 Linux/AutoDL 上使用 Codex 的交
 密码、OpenAI Token 和 Codex 登录态不会写入本工具的配置。
 `
 
-var Version = "1.0.0-rc.1"
+var Version = "1.0.0-rc.3"
 
 type App struct {
 	In          io.Reader
