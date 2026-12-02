@@ -1,0 +1,69 @@
+package sshcmd
+
+import "testing"
+
+func TestParseLoginCommand(t *testing.T) {
+	t.Parallel()
+
+	tests := []struct {
+		name    string
+		input   string
+		want    Target
+		wantErr bool
+	}{
+		{
+			name:  "AutoDL command",
+			input: "ssh -p 14171 root@gpu.example.com",
+			want: Target{
+				User: "root",
+				Host: "gpu.example.com",
+				Port: 14171,
+			},
+		},
+		{
+			name:  "default port and extra whitespace",
+			input: "  ssh   alice@example.com  ",
+			want:  Target{User: "alice", Host: "example.com", Port: 22},
+		},
+		{
+			name:    "missing user",
+			input:   "ssh example.com",
+			wantErr: true,
+		},
+		{
+			name:    "shell syntax rejected",
+			input:   "ssh root@example.com; rm -rf /tmp/demo",
+			wantErr: true,
+		},
+		{
+			name:    "option-like user rejected",
+			input:   "ssh -o@example.com",
+			wantErr: true,
+		},
+		{
+			name:    "option-like host rejected",
+			input:   "ssh root@-oProxyCommand",
+			wantErr: true,
+		},
+	}
+
+	for _, tt := range tests {
+		tt := tt
+		t.Run(tt.name, func(t *testing.T) {
+			t.Parallel()
+			got, err := Parse(tt.input)
+			if tt.wantErr {
+				if err == nil {
+					t.Fatal("Parse() error = nil, want an error")
+				}
+				return
+			}
+			if err != nil {
+				t.Fatalf("Parse() error = %v", err)
+			}
+			if got != tt.want {
+				t.Fatalf("Parse() = %#v, want %#v", got, tt.want)
+			}
+		})
+	}
+}

@@ -1,0 +1,77 @@
+package probe
+
+import (
+	"context"
+	"errors"
+	"strings"
+	"testing"
+
+	"github.com/Hiverwin/codex-remote/internal/sshcmd"
+)
+
+type fakeRunner struct {
+	output string
+	err    error
+	name   string
+	args   []string
+}
+
+func (f *fakeRunner) Run(_ context.Context, name string, args ...string) (string, error) {
+	f.name = name
+	f.args = append([]string(nil), args...)
+	return f.output, f.err
+}
+
+func TestLocalUsesResponsesEndpointAndProxy(t *testing.T) {
+	t.Parallel()
+
+	runner := &fakeRunner{output: "401"}
+	p := Prober{Runner: runner}
+	got := p.Local(context.Background(), "http://127.0.0.1:7890")
+	if got.Status != 401 || got.Error != "" {
+		t.Fatalf("Local() = %#v", got)
+	}
+	joined := strings.Join(runner.args, " ")
+	if runner.name != "curl" || !strings.Contains(joined, ResponsesURL) {
+		t.Fatalf("curl invocation = %s %s", runner.name, joined)
+	}
+	if !strings.Contains(joined, "--proxy http://127.0.0.1:7890") {
+		t.Fatalf("curl invocation missing proxy: %s", joined)
+	}
+	if !strings.Contains(joined, "--noproxy  --proxy") {
+		t.Fatalf("curl invocation does not override NO_PROXY: %s", joined)
+	}
+}
+
+func TestRemoteUsesSSHWithoutLocalShell(t *testing.T) {
+	t.Parallel()
+
+	runner := &fakeRunner{output: "204"}
+	p := Prober{Runner: runner}
+	got := p.Remote(context.Background(), sshcmd.Target{User: "root", Host: "example.com", Port: 14171})
+	if got.Status != 204 {
+		t.Fatalf("Remote() = %#v", got)
+	}
+	if runner.name != "ssh" {
+		t.Fatalf("runner name = %q, want ssh", runner.name)
+	}
+	joined := strings.Join(runner.args, " ")
+	for _, want := range []string{"ControlMaster=auto", "ControlPersist=120", "ControlPath=~/.ssh/codex-remote-%C"} {
+		if !strings.Contains(joined, want) {
+			t.Errorf("SSH probe does not enable connection reuse %q: %s", want, joined)
+		}
+	}
+	if strings.Contains(strings.Join(runner.args, " "), ";") {
+		t.Fatal("SSH probe unexpectedly contains command separator")
+	}
+}
+
+func TestCommandFailureReturnsStatusZero(t *testing.T) {
+	t.Parallel()
+
+	runner := &fakeRunner{err: errors.New("timeout")}
+	got := (Prober{Runner: runner}).Local(context.Background(), "")
+	if got.Status != 0 || !strings.Contains(got.Error, "timeout") {
+		t.Fatalf("Local() = %#v", got)
+	}
+}
