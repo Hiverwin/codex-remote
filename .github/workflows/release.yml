@@ -17,7 +17,7 @@ jobs:
             go-version: 1.22.x
           - os: ubuntu-latest
             go-version: stable
-          - os: macos-latest
+          - os: macos-26-intel
             go-version: stable
     name: quality (${{ matrix.os }}, Go ${{ matrix.go-version }})
     runs-on: ${{ matrix.os }}
