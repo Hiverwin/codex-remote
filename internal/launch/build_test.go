@@ -202,3 +202,16 @@ func TestAppServerInheritsConfirmedSandboxOverride(t *testing.T) {
 		t.Fatalf("app-server did not inherit the confirmed sandbox override: %q", remote)
 	}
 }
+
+func TestVerifySSHUsesSameRemoteEnvironmentWithoutTTY(t *testing.T) {
+	cfg := config.Config{Target: sshcmd.Target{User: "root", Host: "example.com", Port: 22}, RemoteDir: "~/with space", Plan: route.Plan{Mode: route.ReverseSOCKS}, RemoteSOCKSPort: 18999, RemoteHTTPPort: 19000}
+	args, err := BuildVerifySSHArgs(cfg)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, want := range []string{"-T", "127.0.0.1:18999", "with space", "ensure-adapter.sh", "http://127.0.0.1:19000", " sh -s"} {
+		if !strings.Contains(strings.Join(args, " "), want) {
+			t.Errorf("missing %q in %q", want, args)
+		}
+	}
+}

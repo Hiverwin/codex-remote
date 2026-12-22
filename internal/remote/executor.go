@@ -8,6 +8,7 @@ import (
 	"os/exec"
 	"strconv"
 	"strings"
+	"sync"
 
 	"github.com/Hiverwin/codex-remote/internal/config"
 	"github.com/Hiverwin/codex-remote/internal/launch"
@@ -42,19 +43,82 @@ func (ExecMasterCloser) Close(ctx context.Context, target sshcmd.Target) error {
 
 type ExecScriptRunner struct{}
 
+// os/exec copies stdout and stderr concurrently into the same progress stream.
+type progressWriter struct {
+	mu  sync.Mutex
+	dst io.Writer
+}
+
+func (w *progressWriter) Write(p []byte) (int, error) {
+	w.mu.Lock()
+	defer w.mu.Unlock()
+	return w.dst.Write(p)
+}
+
+type scriptOutput struct {
+	raw           bytes.Buffer
+	progress      io.Writer
+	offset        int
+	inside, plain bool
+}
+
+func (w *scriptOutput) Write(p []byte) (int, error) {
+	n, _ := w.raw.Write(p)
+	return n, w.flush(false)
+}
+
+func (w *scriptOutput) flush(final bool) error {
+	for w.offset < w.raw.Len() {
+		part := w.raw.Bytes()[w.offset:]
+		newline := bytes.IndexByte(part, '\n')
+		if newline >= 0 {
+			part = part[:newline+1]
+		}
+		if !w.plain {
+			line := strings.TrimSpace(string(part))
+			// Only hold possible protocol lines. Device login prompts may
+			// wait for user action without ever printing a newline.
+			if newline < 0 && !final && (w.inside || strings.HasPrefix("CODEX_REMOTE_", line) || strings.HasPrefix(line, "CODEX_REMOTE_")) {
+				return nil
+			}
+			switch line {
+			case "CODEX_REMOTE_RESULT_BEGIN":
+				w.inside = true
+			case "CODEX_REMOTE_RESULT_END":
+				w.inside = false
+			default:
+				w.plain = !w.inside && !strings.HasPrefix(line, "CODEX_REMOTE_CODEX=") &&
+					!strings.HasPrefix(line, "CODEX_REMOTE_RG=") && !strings.HasPrefix(line, "CODEX_REMOTE_AUTH=") &&
+					!strings.HasPrefix(line, "CODEX_REMOTE_SANDBOX=")
+			}
+		}
+		w.offset += len(part)
+		if w.plain {
+			if _, err := w.progress.Write(part); err != nil {
+				return err
+			}
+		}
+		if newline >= 0 {
+			w.plain = false
+		}
+	}
+	return nil
+}
+
 func (ExecScriptRunner) Run(ctx context.Context, name string, args []string, script string, progress io.Writer) (string, error) {
 	if progress == nil {
 		progress = io.Discard
 	}
-	var stdout bytes.Buffer
+	terminal := &progressWriter{dst: progress}
+	stdout := &scriptOutput{progress: terminal}
 	cmd := exec.CommandContext(ctx, name, args...)
 	cmd.Stdin = strings.NewReader(script)
-	cmd.Stdout = io.MultiWriter(progress, &stdout)
-	cmd.Stderr = progress
-	if err := cmd.Run(); err != nil {
-		return stdout.String(), err
+	cmd.Stdout, cmd.Stderr = stdout, terminal
+	err := cmd.Run()
+	if flushErr := stdout.flush(true); err == nil {
+		err = flushErr
 	}
-	return stdout.String(), nil
+	return stdout.raw.String(), err
 }
 
 type Installer struct {

@@ -47,6 +47,7 @@ jobs:
         run: |
           set -euo pipefail
           version="${GITHUB_REF_NAME#v}"
+          module=$(go list -m)
           mkdir -p dist
           for target in darwin/amd64 darwin/arm64 linux/amd64 linux/arm64 windows/amd64 windows/arm64; do
             os="${target%/*}"
@@ -55,8 +56,11 @@ jobs:
             [ "$os" != windows ] || extension=".exe"
             name="codex-remote_${version}_${os}_${arch}"
             CGO_ENABLED=0 GOOS="$os" GOARCH="$arch" go build \
-              -ldflags "-s -w -X github.com/chenyutong/codex-remote/internal/cli.Version=$version" \
+              -ldflags "-s -w -X $module/internal/cli.Version=$version" \
               -o "dist/codex-remote${extension}" ./cmd/codex-remote
+            if [ "$target" = linux/amd64 ]; then
+              test "$(dist/codex-remote --version)" = "codex-remote $version"
+            fi
             if [ "$os" = windows ]; then
               (cd dist && zip -q "${name}.zip" "codex-remote${extension}")
             else

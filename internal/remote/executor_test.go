@@ -1,6 +1,7 @@
 package remote
 
 import (
+	"bytes"
 	"context"
 	"io"
 	"strings"
@@ -10,6 +11,55 @@ import (
 	"github.com/Hiverwin/codex-remote/internal/route"
 	"github.com/Hiverwin/codex-remote/internal/sshcmd"
 )
+
+func TestExecScriptRunnerHidesReportButPreservesErrors(t *testing.T) {
+	t.Parallel()
+	script := `printf 'Enter code TEST-1234\n'
+echo CODEX_REMOTE_RESULT_BEGIN
+echo CODEX_REMOTE_CODEX=codex-cli
+echo CODEX_REMOTE_AUTH=logged-in
+echo 'diagnostic on stderr' >&2
+echo 'private report detail'
+echo CODEX_REMOTE_RESULT_END
+printf 'done'
+exit 7`
+	var progress bytes.Buffer
+	output, err := (ExecScriptRunner{}).Run(context.Background(), "sh", []string{"-s"}, script, &progress)
+	if err == nil {
+		t.Fatal("script error was lost")
+	}
+	report, parseErr := ParseReport(output)
+	if parseErr != nil || report.CodexVersion != "codex-cli" || report.Auth != "logged-in" {
+		t.Fatalf("report was lost: %#v, %v", report, parseErr)
+	}
+	if got := strings.Replace(progress.String(), "diagnostic on stderr\n", "", 1); got != "Enter code TEST-1234\ndone" ||
+		!strings.Contains(progress.String(), "diagnostic on stderr\n") {
+		t.Fatalf("unexpected terminal output: %q", progress.String())
+	}
+}
+
+func TestScriptOutputShowsLoginImmediatelyAndFiltersSplitReports(t *testing.T) {
+	t.Parallel()
+	var progress bytes.Buffer
+	out := &scriptOutput{progress: &progress}
+	for _, prompt := range []string{"Complete login at ", "https://example.com/login", " using TEST-1234"} {
+		if _, err := io.WriteString(out, prompt); err != nil || !strings.HasSuffix(progress.String(), prompt) {
+			t.Fatalf("prompt was delayed: %q, %v", progress.String(), err)
+		}
+	}
+	rest := "\nCODEX_REMOTE_RESULT_BEGIN\r\nprivate\nCODEX_REMOTE_RESULT_END\r\nCODEX_REMOTE_RG=rg\nCODEX_REMOTE_PYTHON is unset\nCODE"
+	for i := range rest {
+		if _, err := io.WriteString(out, rest[i:i+1]); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if err := out.flush(true); err != nil {
+		t.Fatal(err)
+	}
+	if got := progress.String(); got != "Complete login at https://example.com/login using TEST-1234\nCODEX_REMOTE_PYTHON is unset\nCODE" {
+		t.Fatalf("unexpected visible progress: %q", got)
+	}
+}
 
 type fakeScriptRunner struct {
 	name   string

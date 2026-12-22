@@ -10,8 +10,7 @@ import (
 	"strings"
 
 	"github.com/Hiverwin/codex-remote/internal/config"
-	"github.com/Hiverwin/codex-remote/internal/discovery"
-	"github.com/Hiverwin/codex-remote/internal/probe"
+
 	remotepkg "github.com/Hiverwin/codex-remote/internal/remote"
 	"github.com/Hiverwin/codex-remote/internal/remotepath"
 	"github.com/Hiverwin/codex-remote/internal/route"
@@ -29,31 +28,31 @@ type setupResult struct {
 func (a App) setup(ctx context.Context, args []string, jsonMode bool) int {
 	flags := flag.NewFlagSet("setup", flag.ContinueOnError)
 	flags.SetOutput(io.Discard)
-	sshCommand := flags.String("ssh-command", "", "AutoDL SSH 登录指令")
-	remoteDir := flags.String("remote-dir", "", "远程项目目录")
-	proxyURL := flags.String("proxy", "", "本机 HTTP/SOCKS5 代理 URL")
-	dryRun := flags.Bool("dry-run", false, "仅预览，不保存")
-	sandboxOverride := flags.Bool("sandbox-override", false, "明确启用 Codex 完全访问模式")
+	sshCommand := flags.String("ssh-command", "", a.tr("AutoDL SSH 登录指令", "AutoDL SSH command"))
+	remoteDir := flags.String("remote-dir", "", a.tr("远程项目目录", "remote project directory"))
+	proxyURL := flags.String("proxy", "", a.tr("本机 HTTP/SOCKS5 代理 URL 或端口", "local HTTP/SOCKS5 proxy URL or port"))
+	dryRun := flags.Bool("dry-run", false, a.tr("仅预览，不保存", "preview without saving"))
+	sandboxOverride := flags.Bool("sandbox-override", false, a.tr("明确启用 Codex 完全访问模式", "explicitly enable Codex full-access mode"))
 	if err := flags.Parse(args); err != nil {
 		return a.fail(jsonMode, 2, "invalid_arguments", err.Error())
 	}
 	if flags.NArg() != 0 {
-		return a.fail(jsonMode, 2, "invalid_arguments", unexpectedArgumentsMessage(flags.Args()))
+		return a.fail(jsonMode, 2, "invalid_arguments", a.unexpectedArgumentsMessage(flags.Args()))
 	}
 
 	reader := bufio.NewReader(a.input())
 	if jsonMode && (*sshCommand == "" || *remoteDir == "") {
-		return a.fail(true, 2, "missing_arguments", "JSON 模式需要 --ssh-command 和 --remote-dir")
+		return a.fail(true, 2, "missing_arguments", a.tr("JSON 模式需要 --ssh-command 和 --remote-dir", "JSON mode requires --ssh-command and --remote-dir"))
 	}
 	if *sshCommand == "" {
-		*sshCommand = a.prompt(reader, "[1/6] 粘贴 AutoDL SSH 登录指令: ")
+		*sshCommand = a.prompt(reader, a.tr("[1/6] 粘贴 AutoDL SSH 登录指令: ", "[1/6] Paste the AutoDL SSH command: "))
 	}
 	target, err := sshcmd.Parse(*sshCommand)
 	if err != nil {
 		return a.fail(jsonMode, 2, "invalid_ssh_command", err.Error())
 	}
 	if *remoteDir == "" {
-		*remoteDir = a.prompt(reader, "[2/6] 远程项目目录 [~/autodl-tmp]: ")
+		*remoteDir = a.prompt(reader, a.tr("[2/6] 远程项目目录 [~/autodl-tmp]: ", "[2/6] Remote project directory [~/autodl-tmp]: "))
 		if *remoteDir == "" {
 			*remoteDir = "~/autodl-tmp"
 		}
@@ -61,41 +60,69 @@ func (a App) setup(ctx context.Context, args []string, jsonMode bool) int {
 	if _, err := remotepath.ShellExpression(*remoteDir); err != nil {
 		return a.fail(jsonMode, 2, "invalid_remote_dir", err.Error())
 	}
-	if *proxyURL != "" {
-		if _, _, ok := parseProxyInput(strings.TrimSpace(*proxyURL)); !ok {
-			return a.fail(jsonMode, 2, "invalid_proxy", "代理必须是本机回环地址上的 http:// 或 socks5:// URL")
-		}
+	manual := manualCandidates(*proxyURL)
+	if *proxyURL != "" && len(manual) == 0 {
+		return a.fail(jsonMode, 2, "invalid_proxy", a.invalidProxyMessage())
 	}
-
 	if !jsonMode {
-		fmt.Fprintln(a.output(), "[3/6] 正在检查真实 Responses 接口…")
+		fmt.Fprintln(a.output(), a.tr("[3/6] 正在检查真实 Responses 接口…", "[3/6] Checking the real Responses endpoint…"))
 	}
-	report := a.runSetupChecks(ctx, target, strings.TrimSpace(*proxyURL))
-	if report.Plan.Mode == route.Unavailable && !jsonMode && *proxyURL == "" {
-		entered := a.prompt(reader, "      未自动发现可用链路。输入本机代理 URL（留空取消）: ")
-		if entered != "" {
-			report = a.runSetupChecks(ctx, target, entered)
-		}
+	p := a.prober()
+	if a.Prober == nil {
+		defer a.closeMaster(target)
+	}
+	report := doctorReport{Target: &target, Remote: p.Remote(ctx, target)}
+	if saved, err := config.Load(a.configPath()); err == nil && saved.Target == target {
+		report.saved = &saved
+	}
+	if report.Remote.Error == "exit status 255" {
+		return a.sshFailure(jsonMode)
+	}
+	if route.AcceptsResponsesStatus(report.Remote.Status) {
+		report.LocalDirect.Error = a.tr("远端直连可用，已跳过", "Remote direct access works; skipped")
+		report.Plan = route.Decide(route.Input{RemoteStatus: report.Remote.Status})
+	} else {
+		a.checkLocal(ctx, p, &report, manual)
 	}
 	if report.Plan.Mode == route.Unavailable {
 		if jsonMode {
-			a.writeJSON(envelope{OK: false, Command: "setup", Data: report,
-				Error: &errorBody{Code: "network_unavailable", Message: "没有找到可用网络方案"}})
+			a.writeJSON(envelope{OK: false, Command: "setup", Data: report, Error: &errorBody{Code: "network_unavailable", Message: a.tr("没有找到可用网络方案", "No working network plan was found")}})
 			return 1
 		}
-		a.printDoctor(report)
-		return a.fail(false, 1, "network_unavailable", "没有找到可用网络方案；可输入 http://127.0.0.1:端口 或 socks5://127.0.0.1:端口")
+		a.printProbe(a.tr("远端直连", "Remote direct"), report.Remote)
+		a.printProbe(a.tr("本机直连", "Local direct"), report.LocalDirect)
+		if len(manual) > 0 {
+			for _, attempt := range report.ProxyAttempts {
+				a.printProbe(attempt.URL, attempt.Result)
+			}
+			return a.fail(false, 1, "network_unavailable", a.tr("本机代理不可用。请检查端口或去掉 --proxy 重新检测。", "Local proxy unavailable. Check the port or retry without --proxy."))
+		}
+		if err := a.chooseProxy(ctx, reader, p, &report); err != nil {
+			return a.fail(false, 1, "network_unavailable", err.Error())
+		}
 	}
-
 	cfg := config.Config{
 		Version: 1, Target: target, RemoteDir: *remoteDir, Plan: report.Plan,
-		RemoteHTTPPort: 17891, RemoteSOCKSPort: 17890,
+		RemoteHTTPPort: config.DefaultHTTPPort, RemoteSOCKSPort: config.DefaultSOCKSPort,
 		UseSandboxOverride: *sandboxOverride,
+	}
+	if !*dryRun {
+		if err := a.prepareTunnel(ctx, &cfg, true); err != nil {
+			return a.tunnelError(jsonMode, err)
+		}
+	}
+	if !jsonMode {
+		if *dryRun {
+			fmt.Fprintln(a.output(), a.tr("✓ 推荐方案", "✓ Recommended plan"), report.Plan.Mode)
+			a.printNetwork(cfg)
+		} else {
+			a.printConnectionSummary(cfg)
+		}
 	}
 	var remoteReport remotepkg.Report
 	if !*dryRun {
 		if !jsonMode {
-			fmt.Fprintln(a.output(), "[4/6] 正在安装并检查远端 Codex、ripgrep 和网络适配器…")
+			fmt.Fprintln(a.output(), a.tr("[4/6] 正在安装并检查远端 Codex、ripgrep 和网络适配器…", "[4/6] Installing and checking remote Codex, ripgrep, and the network adapter…"))
 		}
 		installer := a.Installer
 		if installer == nil {
@@ -111,12 +138,10 @@ func (a App) setup(ctx context.Context, args []string, jsonMode bool) int {
 		}
 		if remoteReport.Sandbox == "blocked" && !cfg.UseSandboxOverride {
 			if jsonMode {
-				return a.fail(true, 3, "sandbox_confirmation_required", "远端禁止 user namespace；确认风险后使用 --sandbox-override 重新运行")
+				return a.fail(true, 3, "sandbox_confirmation_required", a.tr("远端禁止 user namespace；确认风险后使用 --sandbox-override 重新运行", "The remote host blocks user namespaces; review the risk and rerun with --sandbox-override"))
 			}
-			answer := strings.ToLower(a.prompt(reader,
-				"[5/6] 远端禁止 Codex 沙箱。是否启用 danger-full-access 兼容模式？[y/N]: "))
-			if answer != "y" && answer != "yes" {
-				return a.fail(false, 3, "sandbox_confirmation_required", "未启用兼容模式，配置未保存")
+			if err := a.confirmSandboxOverride(reader, "setup"); err != nil {
+				return a.fail(false, 3, "sandbox_confirmation_required", err.Error())
 			}
 			cfg.UseSandboxOverride = true
 		}
@@ -128,67 +153,14 @@ func (a App) setup(ctx context.Context, args []string, jsonMode bool) int {
 	if jsonMode {
 		a.writeJSON(envelope{OK: true, Command: "setup", Data: result})
 	} else {
-		a.printDoctor(report)
 		if *dryRun {
-			fmt.Fprintln(a.output(), "[4/6] 预览完成，没有安装或写入文件。")
+			fmt.Fprintln(a.output(), a.tr("[4/6] 预览完成，没有安装或写入文件。", "[4/6] Preview complete; no files were installed or written."))
 		} else {
-			fmt.Fprintf(a.output(), "[5/6] ✓ Codex: %s；登录: %s；rg: %s\n",
-				remoteReport.CodexVersion, remoteReport.Auth, remoteReport.RipgrepVersion)
-			fmt.Fprintln(a.output(), "[6/6] ✓ 配置已保存:", a.configPath())
-			fmt.Fprintln(a.output(), "下一步运行: codex-remote open")
+			fmt.Fprintf(a.output(), a.tr("[5/6] ✓ %s 已登录，远端环境检查通过。\n", "[5/6] ✓ %s is signed in. Remote environment checks passed.\n"), remoteReport.CodexVersion)
+			fmt.Fprintln(a.output(), a.tr("[6/6] ✓ 配置已保存。运行 codex-remote open 即可启动。", "[6/6] ✓ Configuration saved. Run codex-remote open to start."))
 		}
 	}
 	return 0
-}
-
-func (a App) runSetupChecks(ctx context.Context, target sshcmd.Target, explicitProxy string) doctorReport {
-	p := a.Prober
-	if p == nil {
-		p = probe.Prober{}
-	}
-	report := doctorReport{Target: &target}
-	report.Remote = p.Remote(ctx, target)
-	if !route.AcceptsResponsesStatus(report.Remote.Status) {
-		report.LocalDirect = p.Local(ctx, "")
-	} else {
-		report.LocalDirect.Error = "远端直连可用，已跳过"
-	}
-	proxyCandidate := route.Proxy{}
-	candidates := []discovery.Candidate{}
-	if explicitProxy != "" {
-		candidates = append(candidates, discovery.Candidate{URL: explicitProxy, Source: "manual"})
-	} else {
-		candidates = a.proxyCandidates(ctx)
-	}
-	if !route.AcceptsResponsesStatus(report.Remote.Status) && !route.AcceptsResponsesStatus(report.LocalDirect.Status) {
-		for _, candidate := range candidates {
-			parsed, normalized, ok := parseProxyInput(candidate.URL)
-			if !ok {
-				continue
-			}
-			result := p.Local(ctx, normalized)
-			report.ProxyAttempts = append(report.ProxyAttempts, proxyAttempt{
-				URL: normalized, Source: candidate.Source, Result: result,
-			})
-			if route.AcceptsResponsesStatus(result.Status) {
-				report.Proxy, report.ProxySource = result, candidate.Source
-				parsed.Status = result.Status
-				proxyCandidate = parsed
-				break
-			}
-		}
-	}
-	report.Plan = route.Decide(route.Input{
-		RemoteStatus: report.Remote.Status, LocalDirectStatus: report.LocalDirect.Status, Proxy: proxyCandidate,
-	})
-	return report
-}
-
-func parseProxyInput(raw string) (route.Proxy, string, bool) {
-	if !strings.Contains(raw, "://") {
-		raw = "http://" + raw
-	}
-	return parseLocalProxy(raw)
 }
 
 func (a App) input() io.Reader {

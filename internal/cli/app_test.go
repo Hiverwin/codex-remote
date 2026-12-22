@@ -59,17 +59,147 @@ func TestHelpListsStableCommands(t *testing.T) {
 	if code := app.Run(context.Background(), []string{"--help"}); code != 0 {
 		t.Fatalf("Run() code = %d, want 0", code)
 	}
-	for _, command := range []string{"doctor", "setup", "open", "app-server", "status", "repair", "uninstall"} {
+	for _, command := range []string{"doctor", "setup", "open", "vscode", "app-server", "status", "repair", "uninstall"} {
 		if !strings.Contains(out.String(), command) {
 			t.Errorf("help does not mention %q:\n%s", command, out.String())
 		}
 	}
 }
 
+func TestVSCodeDryRunPrintsManagedSSHHost(t *testing.T) {
+	t.Parallel()
+
+	path := filepath.Join(t.TempDir(), "config.json")
+	cfg := config.Config{
+		Version: 1,
+		Target:  sshcmd.Target{User: "root", Host: "connect.example.com", Port: 14171},
+		Plan:    route.Plan{Mode: route.ReverseSOCKS},
+	}
+	if err := config.Save(path, cfg); err != nil {
+		t.Fatal(err)
+	}
+
+	var out bytes.Buffer
+	app := App{Out: &out, Err: &out, ConfigPath: path}
+	if code := app.Run(context.Background(), []string{"vscode", "--alias", "autodl-codex", "--dry-run"}); code != 0 {
+		t.Fatalf("Run() code = %d, output = %s", code, out.String())
+	}
+	for _, want := range []string{"Host autodl-codex", "RemoteForward 127.0.0.1:17890"} {
+		if !strings.Contains(out.String(), want) {
+			t.Errorf("dry-run output does not contain %q:\n%s", want, out.String())
+		}
+	}
+}
+
+func TestVSCodeInstallsSSHConfigAndReportsNextSteps(t *testing.T) {
+	t.Parallel()
+
+	path := filepath.Join(t.TempDir(), "config.json")
+	sshPath := filepath.Join(t.TempDir(), ".ssh", "config")
+	cfg := config.Config{
+		Version:            1,
+		Target:             sshcmd.Target{User: "root", Host: "connect.example.com", Port: 14171},
+		RemoteDir:          "/root/autodl-tmp",
+		Plan:               route.Plan{Mode: route.ReverseSOCKS},
+		UseSandboxOverride: true,
+	}
+	if err := config.Save(path, cfg); err != nil {
+		t.Fatal(err)
+	}
+
+	var out bytes.Buffer
+	app := App{Out: &out, Err: &out, ConfigPath: path, SSHConfigPath: sshPath}
+	if code := app.Run(context.Background(), []string{"vscode", "--alias", "autodl-codex"}); code != 0 {
+		t.Fatalf("Run() code = %d, output = %s", code, out.String())
+	}
+	raw, err := os.ReadFile(sshPath)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !strings.Contains(string(raw), "Host autodl-codex") {
+		t.Fatalf("SSH config was not installed:\n%s", raw)
+	}
+	for _, want := range []string{
+		"autodl-codex", "/root/autodl-tmp", "Remote-SSH",
+		"codex --no-daemon --sandbox danger-full-access --ask-for-approval on-request",
+	} {
+		if !strings.Contains(out.String(), want) {
+			t.Errorf("next steps do not contain %q:\n%s", want, out.String())
+		}
+	}
+}
+
+func TestEnglishHelpCanBeSelectedExplicitly(t *testing.T) {
+	t.Parallel()
+
+	var out bytes.Buffer
+	app := App{Out: &out, Err: &out, Getenv: func(string) string { return "" }}
+	if code := app.Run(context.Background(), []string{"--lang", "en", "--help"}); code != 0 {
+		t.Fatalf("Run() code = %d, output = %s", code, out.String())
+	}
+	for _, phrase := range []string{"interactive guide", "Usage:", "Global options:", "--lang zh|en"} {
+		if !strings.Contains(out.String(), phrase) {
+			t.Errorf("English help does not contain %q:\n%s", phrase, out.String())
+		}
+	}
+}
+
+func TestLanguageCanBeDetectedFromEnvironment(t *testing.T) {
+	t.Parallel()
+
+	var out bytes.Buffer
+	app := App{Out: &out, Err: &out, Getenv: func(name string) string {
+		if name == "LANG" {
+			return "en_GB.UTF-8"
+		}
+		return ""
+	}}
+	if code := app.Run(context.Background(), []string{"--help"}); code != 0 {
+		t.Fatalf("Run() code = %d, output = %s", code, out.String())
+	}
+	if !strings.Contains(out.String(), "Usage:") {
+		t.Fatalf("locale did not select English help:\n%s", out.String())
+	}
+}
+
+func TestInvalidLanguageReturnsStructuredError(t *testing.T) {
+	t.Parallel()
+
+	for _, args := range [][]string{
+		{"--json", "--lang", "fr", "status"},
+		{"--json", "--lang=", "status"},
+		{"--json", "--lang", "status"},
+		{"--json", "--lang", "zh", "--lang", "en", "status"},
+	} {
+		var out bytes.Buffer
+		app := App{Out: &out, Err: &out, Getenv: func(string) string { return "" }}
+		if code := app.Run(context.Background(), args); code != 2 {
+			t.Errorf("Run(%q) code = %d, output = %s", args, code, out.String())
+		}
+		if !strings.Contains(out.String(), `"invalid_language"`) {
+			t.Errorf("Run(%q) output = %s", args, out.String())
+		}
+	}
+}
+
+func TestEnglishModeTranslatesValidationErrors(t *testing.T) {
+	t.Parallel()
+
+	var out bytes.Buffer
+	app := App{Out: &out, Err: &out, Getenv: func(string) string { return "" }}
+	args := []string{"--lang", "en", "doctor", "--ssh-command", "not-ssh"}
+	if code := app.Run(context.Background(), args); code != 2 {
+		t.Fatalf("Run() code = %d, output = %s", code, out.String())
+	}
+	if !strings.Contains(out.String(), "Enter a command in the form") {
+		t.Fatalf("validation error was not translated:\n%s", out.String())
+	}
+}
+
 func TestSubcommandHelpReturnsSuccess(t *testing.T) {
 	t.Parallel()
 
-	for _, command := range []string{"doctor", "setup", "open", "app-server", "status", "repair", "uninstall"} {
+	for _, command := range []string{"doctor", "setup", "open", "vscode", "app-server", "status", "repair", "uninstall"} {
 		var out bytes.Buffer
 		app := App{Out: &out, Err: &out}
 		if code := app.Run(context.Background(), []string{command, "--help"}); code != 0 {
@@ -138,6 +268,33 @@ func TestStatusReadsConfig(t *testing.T) {
 	}
 	if !strings.Contains(out.String(), `"direct-remote"`) {
 		t.Fatalf("status output = %s", out.String())
+	}
+}
+
+func TestJSONContractDoesNotChangeWithLanguage(t *testing.T) {
+	t.Parallel()
+
+	path := filepath.Join(t.TempDir(), "config.json")
+	cfg := config.Config{
+		Version: 1,
+		Target:  sshcmd.Target{User: "root", Host: "example.com", Port: 22},
+		Plan:    route.Plan{Mode: route.DirectRemote},
+	}
+	if err := config.Save(path, cfg); err != nil {
+		t.Fatal(err)
+	}
+
+	outputs := map[string]string{}
+	for _, lang := range []string{"zh", "en"} {
+		var out bytes.Buffer
+		app := App{Out: &out, Err: &out, ConfigPath: path, Getenv: func(string) string { return "" }}
+		if code := app.Run(context.Background(), []string{"--json", "--lang", lang, "status"}); code != 0 {
+			t.Fatalf("%s Run() code = %d, output = %s", lang, code, out.String())
+		}
+		outputs[lang] = out.String()
+	}
+	if outputs["zh"] != outputs["en"] {
+		t.Fatalf("JSON contract changed with language:\nzh=%s\nen=%s", outputs["zh"], outputs["en"])
 	}
 }
 
@@ -304,6 +461,33 @@ func TestSetupInteractiveSavesOnlyNonSecretConfig(t *testing.T) {
 	for _, secret := range []string{"password", "token", "auth.json"} {
 		if strings.Contains(strings.ToLower(string(raw)), secret) {
 			t.Fatalf("config contains secret-like field %q: %s", secret, raw)
+		}
+	}
+}
+
+func TestSetupInteractivePromptsCanBeEnglish(t *testing.T) {
+	t.Parallel()
+
+	input := strings.NewReader("ssh root@example.com\n~/workspace\n")
+	var out bytes.Buffer
+	app := App{
+		In: input, Out: &out, Err: &out,
+		Prober:      fakeProber{remote: probe.Result{Status: 401}},
+		ProxyFinder: fakeProxyFinder{},
+		Getenv:      func(string) string { return "" },
+	}
+	if code := app.Run(context.Background(), []string{"--lang", "en", "setup", "--dry-run"}); code != 0 {
+		t.Fatalf("Run() code = %d, output = %s", code, out.String())
+	}
+	for _, phrase := range []string{
+		"Paste the AutoDL SSH command",
+		"Remote project directory",
+		"Checking the real Responses endpoint",
+		"Preview complete",
+		"Recommended plan",
+	} {
+		if !strings.Contains(out.String(), phrase) {
+			t.Errorf("English setup output does not contain %q:\n%s", phrase, out.String())
 		}
 	}
 }

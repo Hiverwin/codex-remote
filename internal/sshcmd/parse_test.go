@@ -1,6 +1,12 @@
 package sshcmd
 
-import "testing"
+import (
+	"fmt"
+	"os"
+	"slices"
+	"strings"
+	"testing"
+)
 
 func TestParseLoginCommand(t *testing.T) {
 	t.Parallel()
@@ -65,5 +71,12 @@ func TestParseLoginCommand(t *testing.T) {
 				t.Fatalf("Parse() = %#v, want %#v", got, tt.want)
 			}
 		})
+	}
+}
+
+func TestControlSocketIsScopedToInvocation(t *testing.T) {
+	path := ControlPathOption()
+	if !strings.Contains(path, fmt.Sprintf("%%C-%d", os.Getpid())) || !slices.Contains(ConnectionOptions(), path) {
+		t.Errorf("unexpected SSH control socket %q", path)
 	}
 }

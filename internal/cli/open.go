@@ -10,6 +10,7 @@ import (
 
 	"github.com/Hiverwin/codex-remote/internal/config"
 	"github.com/Hiverwin/codex-remote/internal/launch"
+	"github.com/Hiverwin/codex-remote/internal/route"
 )
 
 func (a App) open(ctx context.Context, args []string, jsonMode bool) int {
@@ -29,15 +30,15 @@ func (a App) runRemoteCodex(
 ) int {
 	flags := flag.NewFlagSet(commandName, flag.ContinueOnError)
 	flags.SetOutput(io.Discard)
-	dryRun := flags.Bool("dry-run", false, "只显示 SSH 命令")
+	dryRun := flags.Bool("dry-run", false, a.tr("只显示 SSH 命令", "only display the SSH command"))
 	if err := flags.Parse(args); err != nil {
 		return a.fail(jsonMode, 2, "invalid_arguments", err.Error())
 	}
 	if flags.NArg() != 0 {
-		return a.fail(jsonMode, 2, "invalid_arguments", unexpectedArgumentsMessage(flags.Args()))
+		return a.fail(jsonMode, 2, "invalid_arguments", a.unexpectedArgumentsMessage(flags.Args()))
 	}
 	if jsonMode && !*dryRun {
-		return a.fail(true, 2, "interactive_json_unsupported", commandName+" --json 需要同时使用 --dry-run")
+		return a.fail(true, 2, "interactive_json_unsupported", commandName+a.tr(" --json 需要同时使用 --dry-run", " --json must also use --dry-run"))
 	}
 
 	cfg, err := config.Load(a.configPath())
@@ -59,6 +60,15 @@ func (a App) runRemoteCodex(
 		return 0
 	}
 
+	if err := a.checkSavedProxy(ctx, cfg); err != nil {
+		return a.fail(jsonMode, 1, "local_proxy_unavailable", err.Error())
+	}
+	if cfg.Plan.Mode != route.DirectRemote {
+		defer a.closeMaster(cfg.Target)
+		if err := a.prepareTunnel(ctx, &cfg, false); err != nil {
+			return a.tunnelError(jsonMode, err)
+		}
+	}
 	cmd := exec.CommandContext(ctx, "ssh", sshArgs...)
 	cmd.Stdin = a.input()
 	cmd.Stdout = a.output()

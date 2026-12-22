@@ -67,6 +67,10 @@ func connectionArgs(cfg config.Config, tty, reuse bool) ([]string, string, bool,
 	}
 	if reuse {
 		args = append(sshcmd.ConnectionOptions(), "-o", "ExitOnForwardFailure=yes")
+	} else if cfg.Plan.Mode != route.DirectRemote {
+		// Attach to this invocation's port check if available. Do not persist
+		// an interactive session or share a forward with a different process.
+		args = append(args, "-o", sshcmd.ControlPathOption(), "-o", "ControlMaster=no")
 	}
 	if tty {
 		args = append(args, "-t")
@@ -84,22 +88,22 @@ func connectionArgs(cfg config.Config, tty, reuse bool) ([]string, string, bool,
 		if err != nil {
 			return nil, "", false, err
 		}
-		port := defaultPort(cfg.RemoteHTTPPort, 17891)
+		port := cfg.HTTPPort()
 		args = append(args, "-R", fmt.Sprintf("127.0.0.1:%d:%s", port, local))
 		proxyURL = fmt.Sprintf("http://127.0.0.1:%d", port)
 	case route.ReverseSOCKS:
-		port := defaultPort(cfg.RemoteSOCKSPort, 17890)
+		port := cfg.SOCKSPort()
 		args = append(args, "-R", fmt.Sprintf("127.0.0.1:%d", port))
-		proxyURL = fmt.Sprintf("http://127.0.0.1:%d", defaultPort(cfg.RemoteHTTPPort, 17891))
+		proxyURL = fmt.Sprintf("http://127.0.0.1:%d", cfg.HTTPPort())
 		needsAdapter = true
 	case route.ReverseSOCKSProxy:
 		local, err := loopbackAddress(cfg.Plan.LocalProxy)
 		if err != nil {
 			return nil, "", false, err
 		}
-		port := defaultPort(cfg.RemoteSOCKSPort, 17890)
+		port := cfg.SOCKSPort()
 		args = append(args, "-R", fmt.Sprintf("127.0.0.1:%d:%s", port, local))
-		proxyURL = fmt.Sprintf("http://127.0.0.1:%d", defaultPort(cfg.RemoteHTTPPort, 17891))
+		proxyURL = fmt.Sprintf("http://127.0.0.1:%d", cfg.HTTPPort())
 		needsAdapter = true
 	default:
 		return nil, "", false, fmt.Errorf("当前没有可用的网络方案，请先运行 setup")
@@ -148,17 +152,15 @@ func loopbackAddress(address string) (string, error) {
 	return net.JoinHostPort(host, port), nil
 }
 
-func defaultPort(value, fallback int) int {
-	if value == 0 {
-		return fallback
-	}
-	return value
-}
-
 func optionalPortValid(value int) bool {
 	return value == 0 || value >= 1 && value <= 65535
 }
 
 func shellQuote(value string) string {
 	return "'" + strings.ReplaceAll(value, "'", "'\"'\"'") + "'"
+}
+
+// BuildVerifySSHArgs runs the tool check in the project with the same network as open.
+func BuildVerifySSHArgs(cfg config.Config) ([]string, error) {
+	return buildCodexSSHArgs(cfg, "sh -s", false)
 }

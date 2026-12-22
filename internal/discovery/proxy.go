@@ -2,11 +2,11 @@ package discovery
 
 import (
 	"context"
-	"fmt"
 	"net"
 	"os"
 	"os/exec"
 	"runtime"
+	"strconv"
 	"strings"
 )
 
@@ -52,12 +52,19 @@ func (f Finder) Candidates(ctx context.Context) []Candidate {
 			candidates = appendUnique(candidates, Candidate{URL: value, Source: name})
 		}
 	}
-	if goos == "darwin" {
+	var system []Candidate
+	switch goos {
+	case "darwin":
 		if output, err := runner.Run(ctx, "scutil", "--proxy"); err == nil {
-			for _, candidate := range parseMacOSProxies(output) {
-				candidates = appendUnique(candidates, candidate)
-			}
+			system = parseMacOSProxies(output)
 		}
+	case "linux":
+		system = gnomeProxies(ctx, runner)
+	case "windows":
+		system = windowsProxies(ctx, runner)
+	}
+	for _, candidate := range system {
+		candidates = appendUnique(candidates, candidate)
 	}
 	for _, candidate := range commonLoopbackCandidates {
 		candidates = appendUnique(candidates, candidate)
@@ -74,19 +81,93 @@ func parseMacOSProxies(output string) []Candidate {
 		}
 	}
 	result := []Candidate{}
-	if values["HTTPEnable"] == "1" && loopbackHost(values["HTTPProxy"]) && values["HTTPPort"] != "" {
-		result = append(result, Candidate{
-			URL:    fmt.Sprintf("http://%s:%s", values["HTTPProxy"], values["HTTPPort"]),
-			Source: "macOS system HTTP proxy",
-		})
-	}
-	if values["SOCKSEnable"] == "1" && loopbackHost(values["SOCKSProxy"]) && values["SOCKSPort"] != "" {
-		result = append(result, Candidate{
-			URL:    fmt.Sprintf("socks5://%s:%s", values["SOCKSProxy"], values["SOCKSPort"]),
-			Source: "macOS system SOCKS proxy",
-		})
+	for _, kind := range []string{"HTTP", "HTTPS", "SOCKS"} {
+		if values[kind+"Enable"] == "1" {
+			result = addSystemProxy(result, "macOS system", kind, values[kind+"Proxy"], values[kind+"Port"])
+		}
 	}
 	return result
+}
+
+func gnomeProxies(ctx context.Context, runner Runner) []Candidate {
+	// Read individual keys so we never request stored proxy passwords.
+	get := func(schema, key string) string {
+		out, err := runner.Run(ctx, "gsettings", "get", "org.gnome.system.proxy"+schema, key)
+		if err != nil {
+			return ""
+		}
+		return strings.Trim(strings.TrimSpace(out), "'")
+	}
+	if get("", "mode") != "manual" {
+		return nil
+	}
+	var result []Candidate
+	for _, kind := range []string{"HTTP", "HTTPS", "SOCKS"} {
+		schema := "." + strings.ToLower(kind)
+		host := get(schema, "host")
+		if host == "" || kind == "HTTP" && get(schema, "use-authentication") == "true" {
+			continue
+		}
+		result = addSystemProxy(result, "GNOME", kind, host, get(schema, "port"))
+	}
+	return result
+}
+
+func windowsProxies(ctx context.Context, runner Runner) []Candidate {
+	get := func(name string) string {
+		const key = `HKCU\Software\Microsoft\Windows\CurrentVersion\Internet Settings`
+		out, err := runner.Run(ctx, "reg", "query", key, "/v", name)
+		if err == nil {
+			for _, line := range strings.Split(out, "\n") {
+				fields := strings.Fields(line)
+				if len(fields) >= 3 && strings.EqualFold(fields[0], name) {
+					return strings.Join(fields[2:], " ")
+				}
+			}
+		}
+		return ""
+	}
+	if enabled, _ := strconv.ParseUint(get("ProxyEnable"), 0, 32); enabled != 1 {
+		return nil
+	}
+	var result []Candidate
+	for _, entry := range strings.Split(get("ProxyServer"), ";") {
+		kind, address, keyed := strings.Cut(entry, "=")
+		if !keyed {
+			kind, address = "HTTP", entry
+		}
+		kind = strings.ToUpper(strings.TrimSpace(kind))
+		if kind != "HTTP" && kind != "HTTPS" && kind != "SOCKS" {
+			continue
+		}
+		address = strings.TrimSpace(address)
+		if kind != "SOCKS" {
+			address = strings.TrimPrefix(address, "http://")
+		}
+		if host, port, err := net.SplitHostPort(address); err == nil {
+			result = addSystemProxy(result, "Windows user", kind, host, port)
+		}
+	}
+	return result
+}
+
+func addSystemProxy(result []Candidate, source, kind, host, port string) []Candidate {
+	if strings.HasPrefix(host, "[") && strings.HasSuffix(host, "]") && strings.Contains(host, ":") {
+		host = host[1 : len(host)-1]
+	}
+	n, err := strconv.ParseUint(port, 10, 16)
+	if !loopbackHost(host) || err != nil || n == 0 {
+		return result
+	}
+	// HTTPS settings select a proxy for HTTPS destinations via HTTP CONNECT.
+	scheme := "http://"
+	if kind == "SOCKS" {
+		scheme = "socks5://"
+	}
+	return appendUnique(result, Candidate{
+		URL:    scheme + net.JoinHostPort(host, port),
+		Source: source + " " + kind + " proxy",
+	})
 }
 
 func loopbackHost(host string) bool {

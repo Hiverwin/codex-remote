@@ -26,8 +26,11 @@ type ExecRunner struct{}
 
 func (ExecRunner) Run(ctx context.Context, name string, args ...string) (string, error) {
 	cmd := exec.CommandContext(ctx, name, args...)
-	cmd.Stdin = os.Stdin
-	cmd.Stderr = os.Stderr
+	// Probes must not consume wizard answers. OpenSSH reads passwords from the controlling terminal.
+	// Expected curl failures on unused local ports are summarized by the CLI.
+	if name == "ssh" {
+		cmd.Stderr = os.Stderr
+	}
 	output, err := cmd.Output()
 	return string(output), err
 }
@@ -39,6 +42,10 @@ type Prober struct {
 func (p Prober) Local(ctx context.Context, proxyURL string) Result {
 	args := curlArgs()
 	if proxyURL != "" {
+		// Match the remote adapter, which asks the SOCKS5 server to resolve DNS.
+		if strings.HasPrefix(proxyURL, "socks5://") {
+			proxyURL = "socks5h://" + strings.TrimPrefix(proxyURL, "socks5://")
+		}
 		args = append([]string{"--noproxy", "", "--proxy", proxyURL}, args...)
 	} else {
 		args = append([]string{"--noproxy", "*"}, args...)
@@ -49,7 +56,7 @@ func (p Prober) Local(ctx context.Context, proxyURL string) Result {
 func (p Prober) Remote(ctx context.Context, target sshcmd.Target) Result {
 	remoteCurl := "curl --noproxy '*' " + strings.Join(curlArgs(), " ")
 	args := append(sshcmd.ConnectionOptions(),
-		"-o", "BatchMode=no", "-o", "ConnectTimeout=10",
+		"-o", "ClearAllForwardings=yes", "-o", "BatchMode=no", "-o", "ConnectTimeout=10",
 		"-p", strconv.Itoa(target.Port),
 		target.User+"@"+target.Host,
 		remoteCurl,
@@ -75,7 +82,7 @@ func (p Prober) run(ctx context.Context, name string, args ...string) Result {
 
 func curlArgs() []string {
 	return []string{
-		"-sS", "--max-time", "12",
+		"-s", "--connect-timeout", "5", "--max-time", "12",
 		"-o", "/dev/null", "-w", "%{http_code}",
 		"-H", "Content-Type:application/json",
 		"-d", "{}", ResponsesURL,

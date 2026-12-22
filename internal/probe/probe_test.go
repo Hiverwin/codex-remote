@@ -3,11 +3,32 @@ package probe
 import (
 	"context"
 	"errors"
+	"os"
 	"strings"
 	"testing"
 
 	"github.com/Hiverwin/codex-remote/internal/sshcmd"
 )
+
+func TestExecRunnerDoesNotConsumeWizardInput(t *testing.T) {
+	input, writer, err := os.Pipe()
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer input.Close()
+	if _, err := writer.WriteString("y\n"); err != nil {
+		t.Fatal(err)
+	}
+	writer.Close()
+	original := os.Stdin
+	os.Stdin = input
+	defer func() { os.Stdin = original }()
+
+	output, err := (ExecRunner{}).Run(context.Background(), "cat")
+	if err != nil || output != "" {
+		t.Fatalf("probe inherited wizard input %q, err %v", output, err)
+	}
+}
 
 type fakeRunner struct {
 	output string
@@ -73,5 +94,13 @@ func TestCommandFailureReturnsStatusZero(t *testing.T) {
 	got := (Prober{Runner: runner}).Local(context.Background(), "")
 	if got.Status != 0 || !strings.Contains(got.Error, "timeout") {
 		t.Fatalf("Local() = %#v", got)
+	}
+}
+
+func TestLocalProbeMatchesAdapterDNS(t *testing.T) {
+	runner := &fakeRunner{output: "401"}
+	(Prober{Runner: runner}).Local(context.Background(), "socks5://127.0.0.1:5199")
+	if !strings.Contains(strings.Join(runner.args, " "), "--proxy socks5h://127.0.0.1:5199") {
+		t.Fatalf("expected SOCKS remote DNS: %q", runner.args)
 	}
 }

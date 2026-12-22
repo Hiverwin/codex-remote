@@ -10,6 +10,11 @@ import (
 	"github.com/Hiverwin/codex-remote/internal/sshcmd"
 )
 
+const (
+	DefaultHTTPPort  = 17891
+	DefaultSOCKSPort = 17890
+)
+
 type Config struct {
 	Version            int           `json:"version"`
 	Target             sshcmd.Target `json:"target"`
@@ -65,4 +70,19 @@ func Load(path string) (Config, error) {
 		return Config{}, fmt.Errorf("解析配置: %w", err)
 	}
 	return cfg, nil
+}
+
+// HTTPPort and SOCKSPort are remote loopback listeners. The local endpoint
+// comes exclusively from Plan.LocalProxy and may be absent.
+func (c Config) HTTPPort() int {
+	if c.RemoteHTTPPort == 0 {
+		return DefaultHTTPPort
+	}
+	return c.RemoteHTTPPort
+}
+func (c Config) SOCKSPort() int {
+	if c.RemoteSOCKSPort == 0 {
+		return DefaultSOCKSPort
+	}
+	return c.RemoteSOCKSPort
 }

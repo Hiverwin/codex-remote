@@ -17,11 +17,11 @@ type BootstrapOptions struct {
 }
 
 func BootstrapScript(cfg config.Config, options BootstrapOptions) (string, error) {
-	httpPort, err := validPort(cfg.RemoteHTTPPort, 17891)
+	httpPort, err := validPort(cfg.RemoteHTTPPort, config.DefaultHTTPPort)
 	if err != nil {
 		return "", err
 	}
-	socksPort, err := validPort(cfg.RemoteSOCKSPort, 17890)
+	socksPort, err := validPort(cfg.RemoteSOCKSPort, config.DefaultSOCKSPort)
 	if err != nil {
 		return "", err
 	}
@@ -33,14 +33,14 @@ DATA="$HOME/.local/share/codex-remote"
 STATE="$HOME/.local/state/codex-remote"
 mkdir -p "$HOME/.local/bin" "$DATA" "$STATE"
 `)
+	dirExpression := `"$HOME"`
 	if cfg.RemoteDir != "" {
-		dirExpression, err := remotepath.ShellExpression(cfg.RemoteDir)
+		dirExpression, err = remotepath.ShellExpression(cfg.RemoteDir)
 		if err != nil {
 			return "", err
 		}
-		script.WriteString("mkdir -p " + dirExpression + "\n")
+		script.WriteString("mkdir -p " + dirExpression + " 2>/dev/null || { echo 'Project directory check failed: cannot create directory' >&2; exit 32; }\n")
 	}
-
 	needsAdapter := cfg.Plan.Mode == route.ReverseSOCKS || cfg.Plan.Mode == route.ReverseSOCKSProxy
 	if needsAdapter {
 		script.WriteString(installFile("$DATA/adapter.py", "CODEX_REMOTE_PY", adapter.PythonScript))
@@ -61,12 +61,86 @@ mkdir -p "$HOME/.local/bin" "$DATA" "$STATE"
 	script.WriteString(installCodexScript)
 	script.WriteString(installRipgrepScript)
 	if options.Login {
-		script.WriteString(loginAndReportScript)
+		script.WriteString(loginScript)
 	} else {
-		script.WriteString(loginStatusAndReportScript)
+		script.WriteString(loginStatusScript)
 	}
+	script.WriteString("PROJECT_DIR=" + dirExpression + "\n")
+	script.WriteString(filesystemCheckScript)
+	script.WriteString(shellEnvironmentScript(cfg, httpPort))
+	script.WriteString(reportScript)
 	return script.String(), nil
 }
+
+func shellEnvironmentScript(cfg config.Config, httpPort int) string {
+	var environment strings.Builder
+	environment.WriteString(`export PATH="$HOME/.local/bin:$PATH"` + "\n")
+	if cfg.Plan.Mode != route.DirectRemote {
+		environment.WriteString(`case "$-:${TERM_PROGRAM:-}" in
+  *i*:vscode)
+  if (
+` + pythonRuntimeScript + `
+    PYTHON_BIN=$(select_python3) || exit 1
+`)
+		environment.WriteString(fmt.Sprintf("    \"$PYTHON_BIN\" -I -B - %d %d %t <<'CODEX_REMOTE_VSCODE'\n", httpPort, cfg.SOCKSPort(), cfg.Plan.Mode != route.ReverseHTTP))
+		environment.WriteString(listenerInspection + vscodeForwardCheck)
+		environment.WriteString(fmt.Sprintf("export HTTP_PROXY=http://127.0.0.1:%d\n", httpPort))
+		environment.WriteString(`export HTTPS_PROXY="$HTTP_PROXY"` + "\n")
+		environment.WriteString(`export http_proxy="$HTTP_PROXY" https_proxy="$HTTPS_PROXY"` + "\n")
+		environment.WriteString(`export NO_PROXY=127.0.0.1,localhost no_proxy=127.0.0.1,localhost` + "\n")
+		environment.WriteString(`  else
+    echo "Codex Remote: 无法确认 SSH 转发或适配器，未启用代理。请重新连接 VS Code Remote-SSH。 / Cannot verify the SSH forward or adapter. Proxy skipped. Reconnect VS Code Remote-SSH." >&2
+  fi
+  ;;
+esac
+`)
+	}
+
+	script := installFile("$DATA/env.sh", "CODEX_REMOTE_ENV", environment.String())
+	script += `install_codex_remote_profile_hook() {
+  profile="$1"
+  if [ -f "$profile" ] && grep -F '# >>> codex-remote environment >>>' "$profile" >/dev/null 2>&1; then
+    return 0
+  fi
+  if [ -s "$profile" ]; then
+    cp -p "$profile" "$profile.bak.$(date +%Y%m%d%H%M%S).$$"
+  fi
+  cat >>"$profile" <<'CODEX_REMOTE_PROFILE'
+
+# >>> codex-remote environment >>>
+[ -f "$HOME/.local/share/codex-remote/env.sh" ] && . "$HOME/.local/share/codex-remote/env.sh"
+# <<< codex-remote environment <<<
+CODEX_REMOTE_PROFILE
+}
+install_codex_remote_profile_hook "$HOME/.bashrc"
+install_codex_remote_profile_hook "$HOME/.zshrc"
+`
+	return script
+}
+
+const vscodeForwardCheck = `
+def ssh_owner(inode):
+    for process in proc.glob("[0-9]*"):
+        try:
+            if process.stat().st_uid != os.geteuid():
+                continue
+            exe = Path(os.readlink(str(process / "exe")))
+            if exe.name in ("sshd", "sshd-session") and owns_socket(process, inode):
+                return True
+        except OSError:
+            continue
+    return False
+
+status = check(ssh_owner)
+if needs_socks and status == "free":
+    import subprocess
+    subprocess.run([str(home / ".local/share/codex-remote/ensure-adapter.sh")],
+                   check=True, env=dict(os.environ, CODEX_REMOTE_RESTART="0"))
+    status = check(ssh_owner)
+sys.exit(0 if status == ("managed" if needs_socks else "free") else 1)
+CODEX_REMOTE_VSCODE
+  ) >/dev/null 2>&1; then
+`
 
 func installFile(path, marker, content string) string {
 	return "tmp=\"" + path + ".tmp.$$\"\n" +

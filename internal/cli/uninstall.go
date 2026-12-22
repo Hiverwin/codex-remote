@@ -15,20 +15,20 @@ import (
 func (a App) uninstall(ctx context.Context, args []string, jsonMode bool) int {
 	flags := flag.NewFlagSet("uninstall", flag.ContinueOnError)
 	flags.SetOutput(io.Discard)
-	yes := flags.Bool("yes", false, "确认删除 Codex Remote 自有状态")
+	yes := flags.Bool("yes", false, a.tr("确认删除 Codex Remote 自有状态", "confirm removal of Codex Remote state"))
 	if err := flags.Parse(args); err != nil {
 		return a.fail(jsonMode, 2, "invalid_arguments", err.Error())
 	}
 	if flags.NArg() != 0 {
-		return a.fail(jsonMode, 2, "invalid_arguments", unexpectedArgumentsMessage(flags.Args()))
+		return a.fail(jsonMode, 2, "invalid_arguments", a.unexpectedArgumentsMessage(flags.Args()))
 	}
 	if !*yes {
 		if jsonMode {
-			return a.fail(true, 3, "confirmation_required", "uninstall --json 需要同时使用 --yes")
+			return a.fail(true, 3, "confirmation_required", a.tr("uninstall --json 需要同时使用 --yes", "uninstall --json must also use --yes"))
 		}
 		reader := bufio.NewReader(a.input())
-		if a.prompt(reader, "输入 uninstall 确认删除本工具的远端适配器、日志和本地配置: ") != "uninstall" {
-			return a.fail(false, 3, "confirmation_required", "已取消，没有删除任何内容")
+		if a.prompt(reader, a.tr("输入 uninstall 确认删除本工具的远端适配器、日志和本地配置: ", "Type uninstall to remove this tool's remote adapter, logs, and local configuration: ")) != "uninstall" {
+			return a.fail(false, 3, "confirmation_required", a.tr("已取消，没有删除任何内容", "Cancelled; nothing was removed"))
 		}
 	}
 
@@ -57,7 +57,7 @@ func (a App) uninstall(ctx context.Context, args []string, jsonMode bool) int {
 	if jsonMode {
 		a.writeJSON(envelope{OK: true, Command: "uninstall", Data: data})
 	} else {
-		fmt.Fprintln(a.output(), "✓ Codex Remote 已卸载；Codex 和登录凭据均保留。")
+		fmt.Fprintln(a.output(), a.tr("✓ Codex Remote 已卸载；Codex 和登录凭据均保留。", "✓ Codex Remote was uninstalled; Codex and its login credentials were preserved."))
 	}
 	return 0
 }
