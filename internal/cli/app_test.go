@@ -330,29 +330,36 @@ func TestRepairCanUpgradeUsingSavedConfiguration(t *testing.T) {
 func TestUninstallRemovesHelperAndLocalConfigButNotCodex(t *testing.T) {
 	t.Parallel()
 
-	path := filepath.Join(t.TempDir(), "config.json")
-	cfg := config.Config{
-		Version: 1,
-		Target:  sshcmd.Target{User: "root", Host: "example.com", Port: 22},
-		Plan:    route.Plan{Mode: route.DirectRemote},
-	}
-	if err := config.Save(path, cfg); err != nil {
-		t.Fatal(err)
-	}
-	installer := &fakeInstaller{}
-	var out bytes.Buffer
-	app := App{Out: &out, Err: &out, ConfigPath: path, Installer: installer}
-	if code := app.Run(context.Background(), []string{"uninstall", "--yes"}); code != 0 {
-		t.Fatalf("Run() code = %d, output = %s", code, out.String())
-	}
-	if installer.cleanupCalls != 1 {
-		t.Fatalf("Cleanup() calls = %d", installer.cleanupCalls)
-	}
-	if _, err := os.Stat(path); !os.IsNotExist(err) {
-		t.Fatalf("config still exists or stat failed unexpectedly: %v", err)
-	}
-	if !strings.Contains(out.String(), "Codex 和登录凭据均保留") {
-		t.Fatalf("uninstall output = %s", out.String())
+	for _, tc := range []struct{ lang, want string }{
+		{"zh", "Codex 和登录凭据均保留"},
+		{"en", "Codex and its login credentials were preserved"},
+	} {
+		t.Run(tc.lang, func(t *testing.T) {
+			path := filepath.Join(t.TempDir(), "config.json")
+			cfg := config.Config{
+				Version: 1,
+				Target:  sshcmd.Target{User: "root", Host: "example.com", Port: 22},
+				Plan:    route.Plan{Mode: route.DirectRemote},
+			}
+			if err := config.Save(path, cfg); err != nil {
+				t.Fatal(err)
+			}
+			installer := &fakeInstaller{}
+			var out bytes.Buffer
+			app := App{Out: &out, Err: &out, ConfigPath: path, Installer: installer}
+			if code := app.Run(context.Background(), []string{"--lang", tc.lang, "uninstall", "--yes"}); code != 0 {
+				t.Fatalf("Run() code = %d, output = %s", code, out.String())
+			}
+			if installer.cleanupCalls != 1 {
+				t.Fatalf("Cleanup() calls = %d", installer.cleanupCalls)
+			}
+			if _, err := os.Stat(path); !os.IsNotExist(err) {
+				t.Fatalf("config still exists or stat failed unexpectedly: %v", err)
+			}
+			if !strings.Contains(out.String(), tc.want) {
+				t.Fatalf("uninstall output = %s", out.String())
+			}
+		})
 	}
 }
 
