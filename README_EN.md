@@ -76,25 +76,6 @@ make build
 ./bin/codex-remote --version
 ```
 
-## Language
-
-The CLI checks `LC_ALL`, `LC_MESSAGES`, and `LANG` to select Chinese or English. It falls back to Chinese when the locale is inconclusive. Override it for one command:
-
-```bash
-codex-remote --lang en setup
-codex-remote --lang zh setup
-```
-
-Set a persistent preference:
-
-```bash
-export CODEX_REMOTE_LANG=en  # or zh
-```
-
-In PowerShell, use `$env:CODEX_REMOTE_LANG = 'en'` or `'zh'` for the current window.
-
-Language selection changes human-facing text only. JSON field names, error codes, and exit codes remain stable.
-
 ## First setup
 
 ```bash
@@ -121,17 +102,6 @@ codex-remote open
 
 Keep the local terminal open. When a tunnel is needed, `open` manages it for the lifetime of the SSH session.
 
-## Open the remote directory in VS Code
-
-Use `codex-remote open` for a terminal-only session. To browse and edit the server files in VS Code, run:
-
-```bash
-codex-remote vscode --alias autodl-codex
-```
-
-The command backs up `~/.ssh/config` before adding an idempotent managed Remote-SSH host with the required reverse forwarding. Install Microsoft's `Remote - SSH` extension, connect to `autodl-codex`, and open the remote project directory selected during setup.
-
-VS Code integrated terminals check the SSH forward, start the adapter if needed and then load proxy settings. If the container blocks process inspection, the terminal displays a warning and keeps the existing settings. Do not run `codex-remote open` at the same time as the VS Code connection because both would claim the same remote forwarding port. After upgrading an installation configured by an older release, run `codex-remote repair` once.
 
 ## Commands
 
@@ -217,83 +187,11 @@ Compatibility mode lets Codex modify files outside the project with the SSH user
 
 The wizard requires an explicit `y` or `yes`. It asks again on blank or invalid input and leaves the local configuration unchanged if input ends unexpectedly. After saving, `open` and `repair` reuse your choice.
 
-### Chat works but directory tools fail to start
 
-Press F2 to view the Codex warning. If `codex-code-mode-host` or `codex-exec-server` is missing, exit the session and run `codex-remote repair` followed by `codex-remote open` locally. Repair checks both helpers alongside the resolved CLI executable. When a helper is missing and the installed version is recognized, repair downloads the matching official package, verifies its SHA-256 checksum and backs up the existing binaries. Use `--upgrade` to request a newer release.
 
-For a live tool check, close any session using the tunnel and run `codex-remote doctor --verify-tools` locally. This uses the saved target and permissions and spends one ephemeral Codex session against your allowance. The diagnostic checks actual shell execution events, directory access and temporary file I/O. Its command discards the directory listing and does not supply project files to the model. Ordinary `doctor` and `setup` do not make this model request.
 
-## File locations
 
-Local configuration:
 
-```text
-macOS:  ~/Library/Application Support/codex-remote/config.json
-Linux:  ~/.config/codex-remote/config.json
-Windows: %APPDATA%\codex-remote\config.json
-```
-
-Tool-owned remote files:
-
-```text
-~/.local/bin/codex                         Standalone Codex binary
-~/.local/bin/codex-code-mode-host          Codex command-execution companion
-~/.local/bin/codex-exec-server             Codex execution server
-~/.local/share/codex-remote/adapter.py    SOCKS-to-HTTP adapter
-~/.local/share/codex-remote/ensure-adapter.sh
-~/.local/share/codex-remote/env.sh         Remote terminal proxy environment
-~/.local/state/codex-remote/adapter.pid
-~/.local/state/codex-remote/adapter.log
-```
-
-The adapter is backed up before modification. PID validation, process-command checks, and an atomic lock prevent duplicate helpers and accidental termination of unrelated processes.
-
-## Security boundaries
-
-- SSH passwords, proxy subscriptions, OpenAI tokens, device codes, and `auth.json` are never stored.
-- SSH targets, ports, proxy addresses, and remote directories are validated before execution.
-- Local SSH arguments are not assembled through a shell.
-- Remote user input is POSIX-shell quoted.
-- The proxy adapter listens only on loopback.
-- `danger-full-access` requires explicit confirmation.
-- Uninstall requires typed confirmation or `--yes`.
-- A background PID is checked against its process command before reuse or termination.
-
-## JSON and exit codes
-
-All major commands support the global `--json` option:
-
-```bash
-codex-remote --json doctor --ssh-command "ssh root@example.com"
-codex-remote --json status
-codex-remote --json open --dry-run
-```
-
-Success envelope:
-
-```json
-{"ok":true,"command":"status","data":{}}
-```
-
-Error envelope:
-
-```json
-{"ok":false,"error":{"code":"invalid_arguments","message":"..."}}
-```
-
-In JSON mode, stdout contains JSON only. Installation progress and device-login guidance go to stderr. Invalid input, network failures, login failures, and installation failures return non-zero exit codes.
-
-## Troubleshooting
-
-### `--ssh-command` appears to be missing
-
-Incorrect:
-
-```bash
-codex-remote doctor \ --ssh-command "ssh root@example.com"
-```
-
-The backslash is followed by a space. Use a single line, or make `\` the final character on the continued line. The CLI detects this mistake and explains it directly.
 
 ### `workspace routing discovery timed out`
 
@@ -314,14 +212,7 @@ ssh ... 'tail -n 100 ~/.local/state/codex-remote/adapter.log'
 
 An organization administrator may have disabled Codex CLI device-code authentication. Enable it in the ChatGPT workspace policy or use another organization-approved Codex login method.
 
-## Development and release
 
-```bash
-make test
-make vet
-make build
-go test -race ./...
-```
 
 CI runs the full suite and race detection on macOS and Linux. Windows checks cover the client, native OpenSSH, curl, and both PowerShell installers. Releases include AMD64/ARM64 archives for all three platforms and `checksums.txt`. A Windows runner then verifies the public install command.
 
