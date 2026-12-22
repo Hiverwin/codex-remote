@@ -1,6 +1,7 @@
 package launch
 
 import (
+	"runtime"
 	"slices"
 	"strings"
 	"testing"
@@ -59,11 +60,40 @@ func TestBootstrapCommandReusesSSHButInteractiveOpenDoesNot(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if !strings.Contains(strings.Join(bootstrap, " "), "ControlMaster=auto") {
-		t.Fatal("bootstrap command does not reuse the authenticated SSH transport")
+	if slices.Contains(bootstrap, "ControlMaster=auto") != (runtime.GOOS != "windows") {
+		t.Fatalf("unexpected bootstrap connection options: %v", bootstrap)
 	}
 	if strings.Contains(strings.Join(interactive, " "), "ControlMaster=auto") {
 		t.Fatal("interactive open would leave a persistent reverse forwarding master")
+	}
+}
+
+func TestForwardingOptionsByPlatform(t *testing.T) {
+	t.Parallel()
+	cfg := config.Config{
+		Target: sshcmd.Target{User: "root", Host: "example.com", Port: 2222},
+		Plan:   route.Plan{Mode: route.ReverseSOCKS},
+	}
+	for _, goos := range []string{"windows", "linux", "darwin"} {
+		for _, mode := range []struct{ tty, reuse bool }{{true, false}, {false, false}, {false, true}} {
+			args, _, _, err := connectionArgs(cfg, mode.tty, mode.reuse, goos)
+			if err != nil {
+				t.Fatal(err)
+			}
+			joined := strings.Join(args, " ")
+			for _, want := range []string{"-R 127.0.0.1:17890", "-p 2222", "ExitOnForwardFailure=yes", "ServerAliveInterval=30", "ServerAliveCountMax=3"} {
+				if !strings.Contains(joined, want) {
+					t.Errorf("%s: missing %q in %s", goos, want, joined)
+				}
+			}
+			mux := goos != "windows"
+			if strings.Contains(joined, "ControlPath=") != mux ||
+				strings.Contains(joined, "ControlPersist=") != (mux && mode.reuse) ||
+				strings.Contains(joined, "ControlMaster=") != mux ||
+				slices.Contains(args, "ControlMaster=auto") != (mux && mode.reuse) {
+				t.Errorf("%s: unexpected forwarding options: %s", goos, joined)
+			}
+		}
 	}
 }
 

@@ -8,6 +8,9 @@ permissions:
   contents: read
 
 jobs:
+  windows:
+    uses: ./.github/workflows/windows.yml
+
   quality:
     strategy:
       fail-fast: false
@@ -32,7 +35,7 @@ jobs:
       - run: go build ./cmd/codex-remote
 
   release:
-    needs: quality
+    needs: [quality, windows]
     runs-on: ubuntu-latest
     permissions:
       contents: write
@@ -74,3 +77,25 @@ jobs:
           generate_release_notes: true
           prerelease: ${{ contains(github.ref_name, '-') }}
           files: dist/*
+
+  verify-windows-install:
+    needs: release
+    runs-on: windows-latest
+    steps:
+      - name: Install the published package as documented
+        shell: powershell
+        run: |
+          $tag = $env:GITHUB_REF_NAME
+          $uri = "https://raw.githubusercontent.com/$env:GITHUB_REPOSITORY/$tag/scripts/install.ps1"
+          for ($attempt = 1; $attempt -le 4; $attempt++) {
+              try {
+                  Invoke-RestMethod -UseBasicParsing -Uri $uri | Invoke-Expression
+                  break
+              } catch {
+                  if ($attempt -eq 4) { throw }
+                  Start-Sleep -Seconds 10
+              }
+          }
+          if ((codex-remote --version) -ne "codex-remote $($tag.Substring(1))" -or $LASTEXITCODE) {
+              throw 'Unexpected installed version'
+          }

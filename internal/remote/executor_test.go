@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"context"
 	"io"
+	"runtime"
 	"strings"
 	"testing"
 
@@ -11,6 +12,27 @@ import (
 	"github.com/Hiverwin/codex-remote/internal/route"
 	"github.com/Hiverwin/codex-remote/internal/sshcmd"
 )
+
+func TestWindowsMasterExitSkipsSSH(t *testing.T) {
+	t.Parallel()
+	target := sshcmd.Target{User: "root", Host: "example.com", Port: 2222}
+	if args := masterExitArgs(target, "windows"); len(args) != 0 {
+		t.Fatalf("Windows must not launch ssh -O exit: %q", args)
+	}
+	for _, goos := range []string{"darwin", "linux"} {
+		args := strings.Join(masterExitArgs(target, goos), " ")
+		if !strings.Contains(args, "ControlPath=") || !strings.Contains(args, "-O exit -p 2222 root@example.com") {
+			t.Errorf("%s: missing master shutdown arguments: %q", goos, args)
+		}
+	}
+	if runtime.GOOS == "windows" {
+		ctx, cancel := context.WithCancel(context.Background())
+		cancel()
+		if err := (ExecMasterCloser{}).Close(ctx, target); err != nil {
+			t.Fatalf("closing a nonexistent Windows SSH master should be a no-op: %v", err)
+		}
+	}
+}
 
 func TestExecScriptRunnerHidesReportButPreservesErrors(t *testing.T) {
 	t.Parallel()

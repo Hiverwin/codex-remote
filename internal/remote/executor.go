@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"io"
 	"os/exec"
+	"runtime"
 	"strconv"
 	"strings"
 	"sync"
@@ -32,10 +33,20 @@ type MasterCloser interface {
 
 type ExecMasterCloser struct{}
 
-func (ExecMasterCloser) Close(ctx context.Context, target sshcmd.Target) error {
-	args := append(sshcmd.ConnectionOptions(),
+func masterExitArgs(target sshcmd.Target, goos string) []string {
+	if !sshcmd.SupportsControlMaster(goos) {
+		return nil
+	}
+	return append(sshcmd.ConnectionOptionsFor(goos),
 		"-O", "exit", "-p", strconv.Itoa(target.Port), target.User+"@"+target.Host,
 	)
+}
+
+func (ExecMasterCloser) Close(ctx context.Context, target sshcmd.Target) error {
+	args := masterExitArgs(target, runtime.GOOS)
+	if len(args) == 0 {
+		return nil
+	}
 	cmd := exec.CommandContext(ctx, "ssh", args...)
 	cmd.Stdout, cmd.Stderr = io.Discard, io.Discard
 	return cmd.Run()

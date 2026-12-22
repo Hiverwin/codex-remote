@@ -1,0 +1,44 @@
+name: Windows
+
+on:
+  workflow_call:
+  push:
+    branches: ['ci/windows-*']
+
+permissions:
+  contents: read
+
+jobs:
+  client:
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-go@v7
+        with:
+          go-version: stable
+          cache: false
+      - name: Test Windows client packages
+        shell: pwsh
+        run: |
+          go test ./internal/cli ./internal/config ./internal/discovery ./internal/launch ./internal/probe ./internal/remotepath ./internal/route ./internal/sshcmd ./internal/vscodeconfig
+          if ($LASTEXITCODE) { exit $LASTEXITCODE }
+          # The remaining remote tests use Linux shell fixtures and /proc.
+          go test ./internal/remote -run 'Test(CheckPortsTransport|Windows|ScriptOutput|Installer|ParseReport|Cleanup|BootstrapScriptInstalls|BootstrapShellEnvironment|AdapterPID|BootstrapScriptDirect|BootstrapDoesNotTreat|RemoteScriptsUse)'
+      - run: go vet ./...
+      - run: go build -o bin/codex-remote.exe ./cmd/codex-remote
+      - name: Check tagged version before publishing
+        if: github.ref_type == 'tag'
+        shell: pwsh
+        run: |
+          if ((./bin/codex-remote.exe --version) -ne "codex-remote $($env:GITHUB_REF_NAME.Substring(1))") {
+              throw 'Client and release versions do not match'
+          }
+      - name: Check Windows OpenSSH, curl, and VS Code
+        shell: pwsh
+        run: ./scripts/test-windows-client.ps1 -Exe ./bin/codex-remote.exe
+      - name: Install and upgrade with Windows PowerShell 5.1
+        shell: powershell
+        run: ./scripts/test-install.ps1 -Exe ./bin/codex-remote.exe
+      - name: Install and upgrade with PowerShell 7
+        shell: pwsh
+        run: ./scripts/test-install.ps1 -Exe ./bin/codex-remote.exe

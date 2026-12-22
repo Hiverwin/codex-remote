@@ -3,6 +3,7 @@ package sshcmd
 import (
 	"fmt"
 	"os"
+	"runtime"
 	"slices"
 	"strings"
 	"testing"
@@ -76,7 +77,27 @@ func TestParseLoginCommand(t *testing.T) {
 
 func TestControlSocketIsScopedToInvocation(t *testing.T) {
 	path := ControlPathOption()
-	if !strings.Contains(path, fmt.Sprintf("%%C-%d", os.Getpid())) || !slices.Contains(ConnectionOptions(), path) {
+	if !strings.Contains(path, fmt.Sprintf("%%C-%d", os.Getpid())) || !slices.Contains(ConnectionOptionsFor("linux"), path) {
 		t.Errorf("unexpected SSH control socket %q", path)
+	}
+}
+
+func TestConnectionOptionsByPlatform(t *testing.T) {
+	t.Parallel()
+	for _, goos := range []string{"linux", "darwin", "windows"} {
+		args := ConnectionOptionsFor(goos)
+		for _, keepalive := range []string{"ServerAliveInterval=30", "ServerAliveCountMax=3"} {
+			if !slices.Contains(args, keepalive) {
+				t.Errorf("%s: missing %q in %q", goos, keepalive, args)
+			}
+		}
+		for _, control := range []string{"ControlMaster=", "ControlPersist=", "ControlPath="} {
+			if strings.Contains(strings.Join(args, " "), control) != (goos != "windows") {
+				t.Errorf("%s: unexpected control options %q", goos, args)
+			}
+		}
+	}
+	if !slices.Equal(ConnectionOptions(), ConnectionOptionsFor(runtime.GOOS)) {
+		t.Fatal("default options do not match the local platform")
 	}
 }

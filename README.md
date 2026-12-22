@@ -35,17 +35,29 @@
 
 ## 安装
 
-### 安装 v1.0.0-rc.4 预发布版
+### Windows · PowerShell 5.1 或 7
+
+在**本机 PowerShell** 粘贴这一行即可安装 v1.0.0-rc.5 预发布版。若本机需要代理才能访问 GitHub，请先开启代理。
+
+```powershell
+Invoke-RestMethod -UseBasicParsing https://raw.githubusercontent.com/Hiverwin/codex-remote/v1.0.0-rc.5/scripts/install.ps1 | Invoke-Expression
+```
+
+脚本自动选择 x64 或 ARM64 安装包，校验 SHA-256，解压到 `%LOCALAPPDATA%\Programs\codex-remote`，并加入当前窗口和用户的 PATH。无需管理员权限。可先[查看安装脚本](https://github.com/Hiverwin/codex-remote/blob/v1.0.0-rc.5/scripts/install.ps1)。
+
+在同一窗口运行 `codex-remote setup`，配置完成后运行 `codex-remote open`。如果提示缺少 `ssh.exe`，在 Windows「可选功能」中安装「OpenSSH 客户端」。Windows 版会为网络检查、安装和启动分别建立 SSH 连接，使用密码登录时可能需要输入多次。已有的 ChatGPT 授权会复用。
+
+### macOS / Linux
 
 在 Mac 或 Linux 的本机终端运行以下命令。脚本会校验安装包的 SHA-256。
 
 ```bash
-curl -fsSL https://raw.githubusercontent.com/Hiverwin/codex-remote/v1.0.0-rc.4/scripts/install.sh | CODEX_REMOTE_VERSION=1.0.0-rc.4 sh
+curl -fsSL https://raw.githubusercontent.com/Hiverwin/codex-remote/v1.0.0-rc.5/scripts/install.sh | CODEX_REMOTE_VERSION=1.0.0-rc.5 sh
 export PATH="$HOME/.local/bin:$PATH"
 codex-remote --version
 ```
 
-Windows 用户可从[预发布页面](https://github.com/Hiverwin/codex-remote/releases/tag/v1.0.0-rc.4)下载对应架构的 ZIP 文件。
+各平台也可从[预发布页面](https://github.com/Hiverwin/codex-remote/releases/tag/v1.0.0-rc.5)手动下载安装包。
 
 ### 从源码构建
 
@@ -78,6 +90,8 @@ codex-remote --lang en setup
 ```bash
 export CODEX_REMOTE_LANG=zh  # 或 en
 ```
+
+PowerShell 当前窗口可用 `$env:CODEX_REMOTE_LANG = 'zh'` 或 `'en'`。
 
 语言选项只改变面向用户的提示。`--json` 的字段名、错误码和退出码保持稳定。
 
@@ -224,6 +238,7 @@ codex-remote repair --sandbox-override
 ```text
 macOS:  ~/Library/Application Support/codex-remote/config.json
 Linux:  ~/.config/codex-remote/config.json
+Windows: %APPDATA%\codex-remote\config.json
 ```
 
 远端工具自有文件：
@@ -316,6 +331,6 @@ make build
 go test -race ./...
 ```
 
-CI 在 macOS 和 Linux 上运行测试、竞态检测、静态检查和构建。推送 `v*` 标签会生成 macOS、Linux 和 Windows 的 AMD64/ARM64 Release 文件及 `checksums.txt`。
+CI 在 macOS 和 Linux 上运行全量测试和竞态检测，在 Windows 上检查客户端、原生 OpenSSH、curl 和两版 PowerShell 的安装流程。发布时生成三个平台的 AMD64/ARM64 安装包及 `checksums.txt`，随后在 Windows 上验证公开安装命令。
 
 项目采用 [MIT License](LICENSE)。安全问题请按 [SECURITY.md](SECURITY.md) 私下报告，不要在公开 Issue 中粘贴凭据。

@@ -6,6 +6,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"runtime"
 	"strings"
 	"testing"
 
@@ -29,10 +30,13 @@ func TestCheckPortsTransport(t *testing.T) {
 		t.Fatalf("unexpected conflict: %v", err)
 	}
 	args := strings.Join(runner.args, " ")
-	for _, want := range []string{"-T", "ClearAllForwardings=yes", "ControlMaster=auto", "-p 2222", "root@example.com", "sh -s"} {
+	for _, want := range []string{"-T", "ClearAllForwardings=yes", "ConnectTimeout=10", "-p 2222", "root@example.com", "sh -s"} {
 		if !strings.Contains(args, want) {
 			t.Fatalf("missing %q in %s", want, args)
 		}
+	}
+	if strings.Contains(args, "ControlMaster=auto") != (runtime.GOOS != "windows") {
+		t.Fatalf("unexpected SSH control options: %s", args)
 	}
 	if strings.Contains(args, "-R ") || strings.Contains(args, "-O ") {
 		t.Fatalf("unexpected tunnel or control operation: %s", args)

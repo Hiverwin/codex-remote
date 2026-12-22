@@ -3,6 +3,7 @@ package launch
 import (
 	"fmt"
 	"net"
+	"runtime"
 	"strconv"
 	"strings"
 
@@ -29,7 +30,7 @@ func BuildAppServerSSHArgs(cfg config.Config) ([]string, error) {
 }
 
 func buildCodexSSHArgs(cfg config.Config, codexCommand string, tty bool) ([]string, error) {
-	args, proxyURL, needsAdapter, err := connectionArgs(cfg, tty, false)
+	args, proxyURL, needsAdapter, err := connectionArgs(cfg, tty, false, runtime.GOOS)
 	if err != nil {
 		return nil, err
 	}
@@ -47,14 +48,14 @@ func BuildSSHCommandArgs(cfg config.Config, command string, tty bool) ([]string,
 	if command == "" {
 		return nil, fmt.Errorf("远端命令不能为空")
 	}
-	args, _, _, err := connectionArgs(cfg, tty, true)
+	args, _, _, err := connectionArgs(cfg, tty, true, runtime.GOOS)
 	if err != nil {
 		return nil, err
 	}
 	return append(args, cfg.Target.User+"@"+cfg.Target.Host, command), nil
 }
 
-func connectionArgs(cfg config.Config, tty, reuse bool) ([]string, string, bool, error) {
+func connectionArgs(cfg config.Config, tty, reuse bool, goos string) ([]string, string, bool, error) {
 	if err := sshcmd.Validate(cfg.Target); err != nil {
 		return nil, "", false, err
 	}
@@ -66,8 +67,8 @@ func connectionArgs(cfg config.Config, tty, reuse bool) ([]string, string, bool,
 		"-o", "ExitOnForwardFailure=yes",
 	}
 	if reuse {
-		args = append(sshcmd.ConnectionOptions(), "-o", "ExitOnForwardFailure=yes")
-	} else if cfg.Plan.Mode != route.DirectRemote {
+		args = append(sshcmd.ConnectionOptionsFor(goos), "-o", "ExitOnForwardFailure=yes")
+	} else if cfg.Plan.Mode != route.DirectRemote && sshcmd.SupportsControlMaster(goos) {
 		// Attach to this invocation's port check if available. Do not persist
 		// an interactive session or share a forward with a different process.
 		args = append(args, "-o", sshcmd.ControlPathOption(), "-o", "ControlMaster=no")

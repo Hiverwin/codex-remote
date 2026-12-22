@@ -6,6 +6,7 @@ import (
 	"os"
 	"path/filepath"
 	"regexp"
+	"runtime"
 	"strconv"
 	"strings"
 	"time"
@@ -29,6 +30,10 @@ type InstallResult struct {
 }
 
 func Render(cfg config.Config, alias string) (string, error) {
+	return render(cfg, alias, runtime.GOOS)
+}
+
+func render(cfg config.Config, alias, goos string) (string, error) {
 	if err := sshcmd.Validate(cfg.Target); err != nil {
 		return "", err
 	}
@@ -44,9 +49,13 @@ func Render(cfg config.Config, alias string) (string, error) {
 		"    ServerAliveInterval 30",
 		"    ServerAliveCountMax 3",
 		"    ExitOnForwardFailure yes",
-		"    ControlMaster auto",
-		"    ControlPersist 10m",
-		"    ControlPath ~/.ssh/codex-remote-vscode-%C",
+	}
+	if sshcmd.SupportsControlMaster(goos) {
+		lines = append(lines,
+			"    ControlMaster auto",
+			"    ControlPersist 10m",
+			"    ControlPath ~/.ssh/codex-remote-vscode-%C",
+		)
 	}
 
 	forward, err := remoteForward(cfg)
@@ -135,18 +144,25 @@ func replaceManaged(current, block string) (string, error) {
 		return "", fmt.Errorf("SSH config contains an incomplete codex-remote managed block")
 	}
 	managedBlock := managed(block)
+	newline := "\n"
+	if strings.Contains(current, "\r\n") {
+		newline = "\r\n"
+		managedBlock = strings.ReplaceAll(managedBlock, "\n", newline)
+	}
 	if start < 0 {
 		separator := ""
 		if current != "" && !strings.HasSuffix(current, "\n") {
-			separator = "\n"
+			separator = newline
 		}
 		if current != "" {
-			separator += "\n"
+			separator += newline
 		}
 		return current + separator + managedBlock, nil
 	}
 	after := end + len(endMarker)
-	if after < len(current) && current[after] == '\n' {
+	if strings.HasPrefix(current[after:], "\r\n") {
+		after += 2
+	} else if strings.HasPrefix(current[after:], "\n") {
 		after++
 	}
 	return current[:start] + managedBlock + current[after:], nil

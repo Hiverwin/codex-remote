@@ -40,7 +40,7 @@ type Prober struct {
 }
 
 func (p Prober) Local(ctx context.Context, proxyURL string) Result {
-	args := curlArgs()
+	args := curlArgs(os.DevNull)
 	if proxyURL != "" {
 		// Match the remote adapter, which asks the SOCKS5 server to resolve DNS.
 		if strings.HasPrefix(proxyURL, "socks5://") {
@@ -54,7 +54,7 @@ func (p Prober) Local(ctx context.Context, proxyURL string) Result {
 }
 
 func (p Prober) Remote(ctx context.Context, target sshcmd.Target) Result {
-	remoteCurl := "curl --noproxy '*' " + strings.Join(curlArgs(), " ")
+	remoteCurl := "curl --noproxy '*' " + strings.Join(curlArgs("/dev/null"), " ")
 	args := append(sshcmd.ConnectionOptions(),
 		"-o", "ClearAllForwardings=yes", "-o", "BatchMode=no", "-o", "ConnectTimeout=10",
 		"-p", strconv.Itoa(target.Port),
@@ -80,10 +80,10 @@ func (p Prober) run(ctx context.Context, name string, args ...string) Result {
 	return Result{Status: status}
 }
 
-func curlArgs() []string {
+func curlArgs(output string) []string {
 	return []string{
 		"-s", "--connect-timeout", "5", "--max-time", "12",
-		"-o", "/dev/null", "-w", "%{http_code}",
+		"-o", output, "-w", "%{http_code}",
 		"-H", "Content-Type:application/json",
 		"-d", "{}", ResponsesURL,
 	}

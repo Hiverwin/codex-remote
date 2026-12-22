@@ -35,17 +35,29 @@ Remote host:
 
 ## Installation
 
-### Install the v1.0.0-rc.4 preview
+### Windows · PowerShell 5.1 or 7
+
+Paste this line into **PowerShell on your computer** to install the v1.0.0-rc.5 preview. If you need a proxy to reach GitHub, start it first.
+
+```powershell
+Invoke-RestMethod -UseBasicParsing https://raw.githubusercontent.com/Hiverwin/codex-remote/v1.0.0-rc.5/scripts/install.ps1 | Invoke-Expression
+```
+
+The [installer](https://github.com/Hiverwin/codex-remote/blob/v1.0.0-rc.5/scripts/install.ps1) selects x64 or ARM64, verifies SHA-256, extracts the executable to `%LOCALAPPDATA%\Programs\codex-remote`, and updates PATH for the current window and your user account. No administrator privileges are required.
+
+Run `codex-remote setup` in the same window, then `codex-remote open`. If `ssh.exe` is missing, install **OpenSSH Client** under Windows Optional Features. Windows opens separate SSH connections for checks, setup and launch. Password authentication can prompt more than once. Your existing ChatGPT login is reused.
+
+### macOS / Linux
 
 Run these commands on your Mac or Linux computer. The installer checks the SHA-256 digest of the download.
 
 ```bash
-curl -fsSL https://raw.githubusercontent.com/Hiverwin/codex-remote/v1.0.0-rc.4/scripts/install.sh | CODEX_REMOTE_VERSION=1.0.0-rc.4 sh
+curl -fsSL https://raw.githubusercontent.com/Hiverwin/codex-remote/v1.0.0-rc.5/scripts/install.sh | CODEX_REMOTE_VERSION=1.0.0-rc.5 sh
 export PATH="$HOME/.local/bin:$PATH"
 codex-remote --version
 ```
 
-On Windows, download the ZIP for your architecture from the [preview release](https://github.com/Hiverwin/codex-remote/releases/tag/v1.0.0-rc.4).
+Manual downloads for all platforms are available on the [preview release page](https://github.com/Hiverwin/codex-remote/releases/tag/v1.0.0-rc.5).
 
 ### Build from source
 
@@ -78,6 +90,8 @@ Set a persistent preference:
 ```bash
 export CODEX_REMOTE_LANG=en  # or zh
 ```
+
+In PowerShell, use `$env:CODEX_REMOTE_LANG = 'en'` or `'zh'` for the current window.
 
 Language selection changes human-facing text only. JSON field names, error codes, and exit codes remain stable.
 
@@ -216,6 +230,7 @@ Local configuration:
 ```text
 macOS:  ~/Library/Application Support/codex-remote/config.json
 Linux:  ~/.config/codex-remote/config.json
+Windows: %APPDATA%\codex-remote\config.json
 ```
 
 Tool-owned remote files:
@@ -308,6 +323,6 @@ make build
 go test -race ./...
 ```
 
-CI runs tests, race detection, static checks, and builds on macOS and Linux. Pushing a `v*` tag builds AMD64/ARM64 artifacts for macOS, Linux, and Windows together with `checksums.txt`.
+CI runs the full suite and race detection on macOS and Linux. Windows checks cover the client, native OpenSSH, curl, and both PowerShell installers. Releases include AMD64/ARM64 archives for all three platforms and `checksums.txt`. A Windows runner then verifies the public install command.
 
 The project uses the [MIT License](LICENSE). Report security issues privately as described in [SECURITY.md](SECURITY.md); never paste credentials into a public issue.

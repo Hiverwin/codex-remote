@@ -3,6 +3,7 @@ package vscodeconfig
 import (
 	"os"
 	"path/filepath"
+	"runtime"
 	"strings"
 	"testing"
 
@@ -31,10 +32,37 @@ func TestRenderReverseSOCKSHost(t *testing.T) {
 		"User root",
 		"RemoteForward 127.0.0.1:17890",
 		"ExitOnForwardFailure yes",
-		"ControlMaster auto",
+		"ServerAliveInterval 30",
+		"ServerAliveCountMax 3",
 	} {
 		if !strings.Contains(block, want) {
 			t.Errorf("rendered block does not contain %q:\n%s", want, block)
+		}
+	}
+	if strings.Contains(block, "ControlMaster auto") != (runtime.GOOS != "windows") {
+		t.Fatalf("unexpected local connection options:\n%s", block)
+	}
+}
+
+func TestRenderForwardingByPlatform(t *testing.T) {
+	t.Parallel()
+	cfg := config.Config{
+		Target: sshcmd.Target{User: "root", Host: "example.com", Port: 22},
+		Plan:   route.Plan{Mode: route.ReverseHTTP, LocalProxy: "127.0.0.1:7890"},
+	}
+	for _, goos := range []string{"windows", "linux", "darwin"} {
+		block, err := render(cfg, "gpu", goos)
+		if err != nil {
+			t.Fatal(err)
+		}
+		for _, option := range []string{"ControlMaster", "ControlPersist", "ControlPath"} {
+			if strings.Contains(block, option) != (goos != "windows") {
+				t.Errorf("%s: unexpected %s in config:\n%s", goos, option, block)
+			}
+		}
+		if !strings.Contains(block, "RemoteForward 127.0.0.1:17891 127.0.0.1:7890") ||
+			!strings.Contains(block, "ExitOnForwardFailure yes") {
+			t.Errorf("%s: forwarding options missing:\n%s", goos, block)
 		}
 	}
 }
@@ -110,6 +138,20 @@ func TestInstallPreservesUserConfigAndIsIdempotent(t *testing.T) {
 	}
 	if strings.Count(string(raw), beginMarker) != 1 || !strings.Contains(string(raw), original) {
 		t.Fatalf("installed config duplicated or replaced user content:\n%s", raw)
+	}
+}
+
+func TestManagedBlockPreservesCRLF(t *testing.T) {
+	t.Parallel()
+	original := "Host personal\r\n    User me\r\n"
+	block := "Host remote\n    User test\n"
+	first, err := replaceManaged(original, block)
+	if err != nil || !strings.HasPrefix(first, original) || strings.Contains(strings.ReplaceAll(first, "\r\n", ""), "\n") {
+		t.Fatalf("unexpected SSH config: %q, %v", first, err)
+	}
+	next, err := replaceManaged(first, block)
+	if err != nil || next != first {
+		t.Fatalf("repeat install changed SSH config: %q, %v", next, err)
 	}
 }
 

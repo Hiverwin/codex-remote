@@ -3,7 +3,9 @@ package probe
 import (
 	"context"
 	"errors"
+	"io"
 	"os"
+	"runtime"
 	"strings"
 	"testing"
 
@@ -11,6 +13,15 @@ import (
 )
 
 func TestExecRunnerDoesNotConsumeWizardInput(t *testing.T) {
+	if os.Getenv("CODEX_REMOTE_TEST_ECHO_STDIN") == "1" {
+		_, _ = io.Copy(os.Stdout, os.Stdin)
+		os.Exit(0)
+	}
+	t.Setenv("CODEX_REMOTE_TEST_ECHO_STDIN", "1")
+	self, err := os.Executable()
+	if err != nil {
+		t.Fatal(err)
+	}
 	input, writer, err := os.Pipe()
 	if err != nil {
 		t.Fatal(err)
@@ -24,7 +35,7 @@ func TestExecRunnerDoesNotConsumeWizardInput(t *testing.T) {
 	os.Stdin = input
 	defer func() { os.Stdin = original }()
 
-	output, err := (ExecRunner{}).Run(context.Background(), "cat")
+	output, err := (ExecRunner{}).Run(context.Background(), self, "-test.run=^TestExecRunnerDoesNotConsumeWizardInput$")
 	if err != nil || output != "" {
 		t.Fatalf("probe inherited wizard input %q, err %v", output, err)
 	}
@@ -64,6 +75,17 @@ func TestLocalUsesResponsesEndpointAndProxy(t *testing.T) {
 	}
 }
 
+func TestCurlDiscardsResponseOnLocalPlatform(t *testing.T) {
+	t.Parallel()
+	for _, proxy := range []string{"", "http://127.0.0.1:7890", "socks5://127.0.0.1:7891"} {
+		runner := &fakeRunner{output: "401"}
+		(Prober{Runner: runner}).Local(context.Background(), proxy)
+		if !strings.Contains(strings.Join(runner.args, " "), "-o "+os.DevNull+" -w %{http_code}") {
+			t.Fatalf("incorrect local curl output: %q", runner.args)
+		}
+	}
+}
+
 func TestRemoteUsesSSHWithoutLocalShell(t *testing.T) {
 	t.Parallel()
 
@@ -78,9 +100,12 @@ func TestRemoteUsesSSHWithoutLocalShell(t *testing.T) {
 	}
 	joined := strings.Join(runner.args, " ")
 	for _, want := range []string{"ControlMaster=auto", "ControlPersist=120", "ControlPath=~/.ssh/codex-remote-%C"} {
-		if !strings.Contains(joined, want) {
-			t.Errorf("SSH probe does not enable connection reuse %q: %s", want, joined)
+		if strings.Contains(joined, want) != (runtime.GOOS != "windows") {
+			t.Errorf("unexpected SSH option %q on %s: %s", want, runtime.GOOS, joined)
 		}
+	}
+	if !strings.Contains(joined, "-o /dev/null -w %{http_code}") {
+		t.Fatalf("remote curl must use the Linux null device: %s", joined)
 	}
 	if strings.Contains(strings.Join(runner.args, " "), ";") {
 		t.Fatal("SSH probe unexpectedly contains command separator")
