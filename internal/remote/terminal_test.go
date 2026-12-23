@@ -174,6 +174,33 @@ grep -q 'codex-remote tunnel' offline || exit 8
 	}
 }
 
+// On Ubuntu /bin/sh is dash, including when the user logs in with Bash.
+// Exercise strict mode explicitly on other platforms that also ship dash.
+func TestDashMissingTunnelDoesNotExitShell(t *testing.T) {
+	t.Parallel()
+	dash, err := exec.LookPath("dash")
+	if err != nil {
+		t.Skip("dash unavailable")
+	}
+	home := t.TempDir()
+	installTerminal(t, home, config.Config{RemoteDir: "~/work", Plan: route.Plan{Mode: route.ReverseHTTP}})
+	cmd := exec.Command(dash, "-ic", `set -eu
+data="$HOME/.local/share/codex-remote"
+. "$data/env.sh"
+printf '%s\n' "$HTTPS_PROXY"
+if "$0" "$data/terminal.sh" resume; then exit 9; fi
+echo shell-alive`)
+	cmd.Dir = home
+	cmd.Env = []string{"HOME=" + home, "PATH=" + os.Getenv("PATH"), "TERM_PROGRAM=vscode", "HTTPS_PROXY=original"}
+	var stderr bytes.Buffer
+	cmd.Stderr = &stderr
+	out, err := cmd.Output()
+	if err != nil || string(out) != "original\nshell-alive\n" ||
+		!strings.Contains(stderr.String(), "Reconnect VS Code") || !strings.Contains(stderr.String(), "codex-remote tunnel") {
+		t.Fatalf("missing tunnel: %v, stdout %q, stderr %q", err, out, stderr.String())
+	}
+}
+
 func TestTerminalPreservesProfilesAndCustomCommands(t *testing.T) {
 	t.Parallel()
 	home := t.TempDir()

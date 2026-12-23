@@ -84,7 +84,9 @@ case "$-" in *i*) ;; *) return 0 ;; esac
 	if cfg.Plan.Mode != route.DirectRemote {
 		// VS Code retains its integrated-terminal environment. Ordinary SSH
 		// shells load the same verified proxy only inside each Codex process.
-		proxy := "if (\n" + pythonRuntimeScript + `
+		// With set -e, dash can exit on a top-level return 1 in a sourced
+		// file even inside "if ! . file". Test a function's status instead.
+		proxy := "_codex_remote_apply_proxy() {\nif (\n" + pythonRuntimeScript + `
     PYTHON_BIN=$(select_python3) || exit 1
 ` + fmt.Sprintf("    \"$PYTHON_BIN\" -I -B - %d %d %t <<'CODEX_REMOTE_FORWARD'\n", httpPort, cfg.SOCKSPort(), cfg.Plan.Mode != route.ReverseHTTP) +
 			listenerInspection + terminalForwardCheck +
@@ -95,10 +97,15 @@ export NO_PROXY=127.0.0.1,localhost no_proxy=127.0.0.1,localhost
 else
   return 1
 fi
+}
 `
 		script = installFile("$DATA/proxy.sh", "CODEX_REMOTE_PROXY", proxy)
-		environment += `if [ "${TERM_PROGRAM:-}" = vscode ] && ! . "$HOME/.local/share/codex-remote/proxy.sh"; then
-  echo "Codex Remote: 无法确认 SSH 转发或适配器，未启用代理。请重新连接 VS Code Remote-SSH。 / Cannot verify the SSH forward or adapter. Proxy skipped. Reconnect VS Code Remote-SSH." >&2
+		environment += `if [ "${TERM_PROGRAM:-}" = vscode ]; then
+  if [ ! -r "$HOME/.local/share/codex-remote/proxy.sh" ] ||
+     ! . "$HOME/.local/share/codex-remote/proxy.sh" || ! _codex_remote_apply_proxy; then
+    echo "Codex Remote: 无法确认 SSH 转发或适配器，未启用代理。请重新连接 VS Code Remote-SSH。 / Cannot verify the SSH forward or adapter. Proxy skipped. Reconnect VS Code Remote-SSH." >&2
+  fi
+  unset -f _codex_remote_apply_proxy
 fi
 `
 	}

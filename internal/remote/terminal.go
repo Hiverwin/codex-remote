@@ -28,7 +28,8 @@ for arg do
   esac
 done
 if [ "$tunnel" = 1 ]; then
-  if ! . "$HOME/.local/share/codex-remote/proxy.sh"; then
+  if [ ! -r "$HOME/.local/share/codex-remote/proxy.sh" ] ||
+     ! . "$HOME/.local/share/codex-remote/proxy.sh" || ! _codex_remote_apply_proxy; then
     echo "Codex Remote: 无法验证 SSH 转发或适配器。请在本机运行 codex-remote tunnel 并保持窗口开启，或重新连接配置好的 SSH 主机。 / Cannot verify forwarding or the adapter. Keep codex-remote tunnel running locally or reconnect to the configured SSH host." >&2
     exit 1
   fi
