@@ -85,8 +85,8 @@ func (a App) tunnelError(jsonMode bool, err error) int {
 			"http-adapter":  a.tr("HTTP 适配器", "HTTP adapter"),
 		}[busy.Purpose]
 		return a.fail(jsonMode, 1, "port_in_use", fmt.Sprintf(a.tr(
-			"远端 %s地址 127.0.0.1:%d 已被占用。未建立新隧道。请先退出已有的 open、VS Code Remote-SSH 或手动隧道，再重试。若仍被占用，请检查远端监听进程。",
-			"Remote %s port 127.0.0.1:%d is busy. No new tunnel was opened. Close any active open, VS Code Remote-SSH or manual tunnel and retry. If still busy, check the remote listener."), role, busy.Port))
+			"远端 %s地址 127.0.0.1:%d 已被占用。未建立新隧道。请先退出已有的 open、tunnel、VS Code Remote-SSH 或手动隧道，再重试。若仍被占用，请检查远端监听进程。",
+			"Remote %s port 127.0.0.1:%d is busy. No new tunnel was opened. Close any active open, tunnel, VS Code Remote-SSH or manual tunnel and retry. If still busy, check the remote listener."), role, busy.Port))
 	}
 	return a.fail(jsonMode, 1, "port_check_failed", err.Error())
 }

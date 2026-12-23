@@ -2,7 +2,7 @@
 & {
     $ErrorActionPreference = 'Stop'
     $ProgressPreference = 'SilentlyContinue'
-    $version = '1.0.0-rc.5'
+    $version = '1.0.0-rc.6'
     if ($env:OS -ne 'Windows_NT') { throw 'On macOS or Linux, use scripts/install.sh.' }
 
     try {

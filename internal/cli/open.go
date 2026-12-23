@@ -14,14 +14,18 @@ import (
 )
 
 func (a App) open(ctx context.Context, args []string, jsonMode bool) int {
-	return a.runRemoteCodex(ctx, args, jsonMode, "open", launch.BuildSSHArgs)
+	return a.runSSH(ctx, args, jsonMode, "open", launch.BuildSSHArgs)
+}
+
+func (a App) tunnel(ctx context.Context, args []string, jsonMode bool) int {
+	return a.runSSH(ctx, args, jsonMode, "tunnel", launch.BuildTunnelSSHArgs)
 }
 
 func (a App) appServer(ctx context.Context, args []string, jsonMode bool) int {
-	return a.runRemoteCodex(ctx, args, jsonMode, "app-server", launch.BuildAppServerSSHArgs)
+	return a.runSSH(ctx, args, jsonMode, "app-server", launch.BuildAppServerSSHArgs)
 }
 
-func (a App) runRemoteCodex(
+func (a App) runSSH(
 	ctx context.Context,
 	args []string,
 	jsonMode bool,
@@ -49,11 +53,25 @@ func (a App) runRemoteCodex(
 	if err != nil {
 		return a.fail(jsonMode, 1, "launch_plan_invalid", err.Error())
 	}
-	if *dryRun {
+	tunnelOnly := commandName == "tunnel"
+	if tunnelOnly && len(sshArgs) == 0 {
+		message := a.tr("远端可以直连，无需 SSH 隧道。", "No SSH tunnel is needed for direct remote access.")
 		if jsonMode {
 			a.writeJSON(envelope{OK: true, Command: commandName, Data: map[string]any{
-				"executable": "ssh", "args": sshArgs, "executed": false,
+				"required": false, "executed": false, "message": message,
 			}})
+		} else {
+			fmt.Fprintln(a.output(), message)
+		}
+		return 0
+	}
+	if *dryRun {
+		if jsonMode {
+			plan := map[string]any{"executable": "ssh", "args": sshArgs, "executed": false}
+			if tunnelOnly {
+				plan["required"] = true
+			}
+			a.writeJSON(envelope{OK: true, Command: commandName, Data: plan})
 		} else {
 			fmt.Fprintln(a.output(), displayCommand("ssh", sshArgs))
 		}
@@ -64,13 +82,25 @@ func (a App) runRemoteCodex(
 		return a.fail(jsonMode, 1, "local_proxy_unavailable", err.Error())
 	}
 	if cfg.Plan.Mode != route.DirectRemote {
-		defer a.closeMaster(cfg.Target)
-		if err := a.prepareTunnel(ctx, &cfg, false); err != nil {
+		err := a.prepareTunnel(ctx, &cfg, false)
+		if tunnelOnly {
+			// The standalone forward does not use the preflight connection.
+			a.closeMaster(cfg.Target)
+		} else {
+			defer a.closeMaster(cfg.Target)
+		}
+		if err != nil {
 			return a.tunnelError(jsonMode, err)
 		}
 	}
 	cmd := exec.CommandContext(ctx, "ssh", sshArgs...)
-	cmd.Stdin = a.input()
+	if tunnelOnly {
+		fmt.Fprintln(a.output(), a.tr(
+			"正在建立 SSH 隧道，可能需要再次输入 SSH 密码。完成认证后，请保持此窗口开启。\n可在已有的远端终端运行 codex 或 codex resume。按 Ctrl+C 关闭隧道。",
+			"Starting the SSH tunnel. SSH may ask for your password again. After authentication, keep this window open.\nRun codex or codex resume in your remote terminal. Press Ctrl+C here to stop the tunnel."))
+	} else {
+		cmd.Stdin = a.input()
+	}
 	cmd.Stdout = a.output()
 	cmd.Stderr = a.errorOutput()
 	if err := cmd.Run(); err != nil {

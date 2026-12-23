@@ -1,6 +1,6 @@
 .PHONY: build test vet install clean
 
-VERSION ?= 1.0.0-rc.5
+VERSION ?= 1.0.0-rc.6
 GOCACHE ?= $(CURDIR)/.cache/go-build
 
 build:

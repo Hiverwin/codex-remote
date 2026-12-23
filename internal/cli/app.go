@@ -21,6 +21,7 @@ const helpTextChinese = `codex-remote — 在远程 Linux/AutoDL 上使用 Codex
   codex-remote doctor [--ssh-command "ssh -p PORT USER@HOST" | --verify-tools]
   codex-remote setup [--proxy URL] [--dry-run]
   codex-remote open [--dry-run]
+  codex-remote tunnel [--dry-run]  仅为其他远端终端保持 SSH 隧道
   codex-remote vscode [--alias NAME] [--dry-run]
   codex-remote app-server [--dry-run]
   codex-remote repair [--upgrade]
@@ -42,6 +43,7 @@ Usage:
   codex-remote doctor [--ssh-command "ssh -p PORT USER@HOST" | --verify-tools]
   codex-remote setup [--proxy URL] [--dry-run]
   codex-remote open [--dry-run]
+  codex-remote tunnel [--dry-run]  Keep an SSH tunnel open for other remote terminals
   codex-remote vscode [--alias NAME] [--dry-run]
   codex-remote app-server [--dry-run]
   codex-remote repair [--upgrade]
@@ -57,7 +59,7 @@ Global options:
 SSH passwords, OpenAI tokens, and Codex login state are never stored in this tool's configuration.
 `
 
-var Version = "1.0.0-rc.5"
+var Version = "1.0.0-rc.6"
 
 type App struct {
 	In            io.Reader
@@ -81,6 +83,7 @@ type Prober interface {
 
 type RemoteInstaller interface {
 	Bootstrap(context.Context, config.Config, remotepkg.BootstrapOptions, io.Writer) (remotepkg.Report, error)
+	ConfigureTerminal(context.Context, config.Config, io.Writer) error
 	Cleanup(context.Context, config.Config, io.Writer) error
 }
 
@@ -136,6 +139,8 @@ func (a App) Run(ctx context.Context, args []string) int {
 		return a.setup(ctx, args[1:], jsonMode)
 	case "open":
 		return a.open(ctx, args[1:], jsonMode)
+	case "tunnel":
+		return a.tunnel(ctx, args[1:], jsonMode)
 	case "vscode":
 		return a.vscode(args[1:], jsonMode)
 	case "app-server":

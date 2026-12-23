@@ -75,8 +75,11 @@ func TestForwardingOptionsByPlatform(t *testing.T) {
 		Plan:   route.Plan{Mode: route.ReverseSOCKS},
 	}
 	for _, goos := range []string{"windows", "linux", "darwin"} {
-		for _, mode := range []struct{ tty, reuse bool }{{true, false}, {false, false}, {false, true}} {
-			args, _, _, err := connectionArgs(cfg, mode.tty, mode.reuse, goos)
+		for _, tc := range []struct {
+			tty  bool
+			mode connectionMode
+		}{{true, attachMaster}, {false, attachMaster}, {false, reuseMaster}, {false, standaloneTunnel}} {
+			args, _, _, err := connectionArgs(cfg, tc.tty, tc.mode, goos)
 			if err != nil {
 				t.Fatal(err)
 			}
@@ -86,11 +89,13 @@ func TestForwardingOptionsByPlatform(t *testing.T) {
 					t.Errorf("%s: missing %q in %s", goos, want, joined)
 				}
 			}
-			mux := goos != "windows"
+			mux := goos != "windows" && tc.mode != standaloneTunnel
+			persist := mux && tc.mode == reuseMaster
 			if strings.Contains(joined, "ControlPath=") != mux ||
-				strings.Contains(joined, "ControlPersist=") != (mux && mode.reuse) ||
+				strings.Contains(joined, "ControlPersist=") != persist ||
 				strings.Contains(joined, "ControlMaster=") != mux ||
-				slices.Contains(args, "ControlMaster=auto") != (mux && mode.reuse) {
+				slices.Contains(args, "ControlMaster=auto") != persist ||
+				strings.Contains(joined, "-S none") != (goos != "windows" && tc.mode == standaloneTunnel) {
 				t.Errorf("%s: unexpected forwarding options: %s", goos, joined)
 			}
 		}

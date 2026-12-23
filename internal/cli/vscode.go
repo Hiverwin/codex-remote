@@ -8,6 +8,7 @@ import (
 	"path/filepath"
 
 	"github.com/Hiverwin/codex-remote/internal/config"
+	"github.com/Hiverwin/codex-remote/internal/route"
 	"github.com/Hiverwin/codex-remote/internal/vscodeconfig"
 )
 
@@ -61,19 +62,16 @@ func (a App) vscode(args []string, jsonMode bool) int {
 	} else {
 		fmt.Fprintln(a.output(), a.tr("✓ SSH 配置已经是最新状态", "✓ SSH config is already up to date"))
 	}
-	fmt.Fprintf(a.output(), a.tr(
-		"\n下一步:\n1. 先关闭正在运行的 codex-remote open，避免远端端口重复占用。\n2. 在 VS Code 安装 Remote-SSH 扩展。\n3. 运行 Remote-SSH: Connect to Host... 并选择 %s。\n4. 打开远端目录 %s。\n5. 在 VS Code 远端终端运行：\n   %s\n",
-		"\nNext steps:\n1. Stop any running codex-remote open session to avoid a duplicate remote port.\n2. Install the Remote-SSH extension in VS Code.\n3. Run Remote-SSH: Connect to Host... and choose %s.\n4. Open the remote directory %s.\n5. In the VS Code remote terminal, run:\n   %s\n"),
-		*alias, displayRemoteDir(cfg.RemoteDir), vscodeCodexCommand(cfg))
-	return 0
-}
-
-func vscodeCodexCommand(cfg config.Config) string {
-	command := "codex --no-daemon"
-	if cfg.UseSandboxOverride {
-		command += " --sandbox danger-full-access --ask-for-approval on-request"
+	if cfg.Plan.Mode != route.DirectRemote {
+		fmt.Fprintln(a.output(), a.tr(
+			"连接前请先关闭占用同一端口的 codex-remote open 或 codex-remote tunnel。",
+			"Before connecting, close any codex-remote open or codex-remote tunnel using the same port."))
 	}
-	return command
+	fmt.Fprintf(a.output(), a.tr(
+		"1. 在 VS Code 安装 Remote-SSH 扩展。\n2. 运行 Remote-SSH: Connect to Host... 并选择 %s。\n3. 打开远端目录 %s。\n4. 在新开的远端终端运行 codex 或 codex resume。\n",
+		"1. Install the Remote-SSH extension in VS Code.\n2. Run Remote-SSH: Connect to Host... and choose %s.\n3. Open the remote directory %s.\n4. In a new remote terminal, run codex or codex resume.\n"),
+		*alias, displayRemoteDir(cfg.RemoteDir))
+	return 0
 }
 
 func (a App) sshConfigPath() string {

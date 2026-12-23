@@ -13,6 +13,7 @@ import (
 
 	"github.com/Hiverwin/codex-remote/internal/config"
 	"github.com/Hiverwin/codex-remote/internal/launch"
+	"github.com/Hiverwin/codex-remote/internal/remotepath"
 	"github.com/Hiverwin/codex-remote/internal/sshcmd"
 )
 
@@ -165,11 +166,29 @@ func (i Installer) Bootstrap(ctx context.Context, cfg config.Config, options Boo
 }
 
 func (i Installer) Cleanup(ctx context.Context, cfg config.Config, progress io.Writer) error {
+	if err := i.runMaintenance(ctx, cfg, cleanupScript, progress); err != nil {
+		return fmt.Errorf("远端清理失败: %w", err)
+	}
+	return nil
+}
+
+// ConfigureTerminal only runs when the user approved compatibility mode after
+// bootstrap reported a blocked sandbox. No proxy or Codex login is needed.
+func (i Installer) ConfigureTerminal(ctx context.Context, cfg config.Config, progress io.Writer) error {
+	project, err := remotepath.ShellExpression(cfg.RemoteDir)
+	if err != nil {
+		return err
+	}
+	script := "set -eu\nDATA=\"$HOME/.local/share/codex-remote\"\n" + terminalInstall(cfg, project)
+	return i.runMaintenance(ctx, cfg, script, progress)
+}
+
+func (i Installer) runMaintenance(ctx context.Context, cfg config.Config, script string, progress io.Writer) error {
 	if err := sshcmd.Validate(cfg.Target); err != nil {
 		return err
 	}
 	args := append(sshcmd.ConnectionOptions(),
-		"-T", "-p", strconv.Itoa(cfg.Target.Port),
+		"-T", "-o", "ClearAllForwardings=yes", "-p", strconv.Itoa(cfg.Target.Port),
 		cfg.Target.User+"@"+cfg.Target.Host, "sh -s",
 	)
 	runner := i.Runner
@@ -179,10 +198,8 @@ func (i Installer) Cleanup(ctx context.Context, cfg config.Config, progress io.W
 	if closer := i.masterCloser(); closer != nil {
 		defer func() { _ = closer.Close(context.WithoutCancel(ctx), cfg.Target) }()
 	}
-	if _, err := runner.Run(ctx, "ssh", args, cleanupScript, progress); err != nil {
-		return fmt.Errorf("远端清理失败: %w", err)
-	}
-	return nil
+	_, err := runner.Run(ctx, "ssh", args, script, progress)
+	return err
 }
 
 func (i Installer) masterCloser() MasterCloser {

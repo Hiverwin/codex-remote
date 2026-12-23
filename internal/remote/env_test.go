@@ -20,6 +20,7 @@ func TestRemoteTerminalEnvironment(t *testing.T) {
 		busy, wantProxy, wantStart bool
 	}{
 		{"plain SSH", "ssh", "sshd", route.ReverseHTTP, false, false, false},
+		{"plain SSH SOCKS", "ssh", "sshd-session", route.ReverseSOCKS, false, false, false},
 		{"no tunnel", "vscode", "", route.ReverseSOCKS, false, false, false},
 		{"unrelated listener", "vscode", "nc", route.ReverseHTTP, false, false, false},
 		{"forwarded HTTP", "vscode", "sshd", route.ReverseHTTP, false, true, false},
@@ -30,7 +31,7 @@ func TestRemoteTerminalEnvironment(t *testing.T) {
 			home := t.TempDir()
 			data := filepath.Join(home, ".local/share/codex-remote")
 			proc := filepath.Join(home, "proc")
-			for _, dir := range []string{data, filepath.Join(proc, "net"), filepath.Join(proc, "12/fd"), filepath.Join(proc, "13/fd"), filepath.Join(home, ".local/state/codex-remote")} {
+			for _, dir := range []string{data, filepath.Join(home, ".local/bin"), filepath.Join(proc, "net"), filepath.Join(proc, "12/fd"), filepath.Join(proc, "13/fd"), filepath.Join(home, ".local/state/codex-remote")} {
 				if err := os.MkdirAll(dir, 0700); err != nil {
 					t.Fatal(err)
 				}
@@ -66,6 +67,7 @@ func TestRemoteTerminalEnvironment(t *testing.T) {
 			writeExecutable(t, filepath.Join(data, "ensure-adapter.sh"), "#!/bin/sh\necho 13 > \"$HOME/.local/state/codex-remote/adapter.pid\"\necho '"+strings.TrimSpace(fmt.Sprintf(listener, 17891, 43))+"' >> \"$HOME/proc/net/tcp\"\n")
 			cfg := config.Config{Plan: route.Plan{Mode: tc.mode}}
 			script := strings.ReplaceAll(shellEnvironmentScript(cfg, 17891), `Path("/proc")`, `Path.home() / "proc"`)
+			script += terminalInstall(cfg, `"$HOME"`)
 			cmd := exec.Command("/bin/sh", "-ic", "set -eu\n"+script+"\n. \"$DATA/env.sh\"\nprintenv HTTPS_PROXY\n")
 			cmd.Env = []string{"HOME=" + home, "DATA=" + data, "PATH=" + os.Getenv("PATH"), "TERM_PROGRAM=" + tc.terminal, "HTTPS_PROXY=original"}
 			out, err := cmd.Output()
@@ -78,6 +80,17 @@ func TestRemoteTerminalEnvironment(t *testing.T) {
 			}
 			if _, err := os.Stat(filepath.Join(home, ".local/state/codex-remote/adapter.pid")); (err == nil) != tc.wantStart {
 				t.Fatalf("unexpected adapter state: %v", err)
+			}
+			// For normal SSH the shell keeps its own environment. Codex still
+			// verifies the forward and starts the adapter on demand.
+			writeExecutable(t, filepath.Join(home, ".local/bin/codex"), "#!/bin/sh\necho \"$HTTPS_PROXY $*\"\n")
+			if tc.wantProxy || tc.terminal == "ssh" {
+				got := terminalRun(t, home, "bash", "codex resume --last", 0, "TERM_PROGRAM="+tc.terminal, "HTTPS_PROXY=original")
+				if got != "http://127.0.0.1:17891 --no-daemon resume --last" {
+					t.Fatalf("unexpected terminal proxy or arguments: %q", got)
+				}
+			} else {
+				terminalRun(t, home, "bash", "codex", 1, "TERM_PROGRAM="+tc.terminal, "HTTPS_PROXY=original")
 			}
 		})
 	}

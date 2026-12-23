@@ -34,6 +34,8 @@
 
 ## 安装
 
+下方一键安装命令下载已发布的 **rc.5**。要试用 **rc.6** 的远端终端功能和 `codex-remote tunnel`，请先[从源码构建](#从源码构建)。
+
 ### Windows · PowerShell 5.1 或 7
 
 在**本机 PowerShell** 粘贴这一行即可安装。若本机需要代理才能访问 GitHub，请先开启代理。
@@ -77,6 +79,8 @@ make build
 
 ## 第一次使用
 
+以下是 rc.6 的示例。rc.5 在保存配置后会提示运行 `codex-remote open`。
+
 ```bash
 codex-remote setup
 ```
@@ -88,7 +92,10 @@ codex-remote setup
 使用本机网络，自动建立 SSH 隧道，无需填写代理。
 [4/6] 正在安装并检查远端 Codex、ripgrep 和网络适配器…
 ...
-[6/6] ✓ 配置已保存。运行 codex-remote open 即可启动。
+[6/6] ✓ 配置已保存。
+在本机运行 codex-remote open 即可启动，也可以按下面的步骤使用远端终端。
+先在本机运行 codex-remote tunnel 并保持窗口打开。已有对应的 SSH 转发时可直接复用。
+新开远端终端，进入 ~/autodl-tmp 后运行 codex，或用 codex resume 恢复会话。
 ```
 
 目录一栏直接回车会使用 `~/autodl-tmp`。请填写服务器上的路径。首次登录时，打开远端 Codex 给出的网址并输入一次性设备代码。工具不保存 SSH 密码或 ChatGPT 凭据。
@@ -100,6 +107,21 @@ codex-remote open
 ```
 
 需要隧道时，`open` 自动建立转发。保持本地窗口开启，退出 Codex 后隧道随会话关闭。
+
+## 在服务器终端里直接使用（rc.6 源码版）
+
+首次 `setup` 会自动配置 Bash 和 Zsh。从旧版升级时，先关闭占用转发端口的连接，在本机运行一次 `codex-remote repair`。
+
+1. **本机**　如果服务器需要借用本机网络，运行 `codex-remote tunnel` 并保持窗口开启。远端直连或已有对应的 SSH 转发时跳过这一步。多个远端终端可共用一条隧道。
+2. **服务器**　新开 SSH 或 VS Code 远端终端，进入项目目录，按需选一条命令。
+
+```bash
+codex                # 新建对话
+codex resume         # 从列表选择历史对话
+codex resume --last  # 继续最近的对话
+```
+
+也可以用 `codex resume 会话ID`。从主目录启动时自动进入配置的项目，在其他目录启动时保留当前位置。已有终端可执行 `source ~/.local/share/codex-remote/env.sh` 加载配置。已有的同名别名或函数会保留。
 
 ## 命令
 
@@ -115,6 +137,9 @@ codex-remote status
 
 # 启动远端 Codex TUI
 codex-remote open
+
+# rc.6 源码版可单独开启转发，供服务器终端使用
+codex-remote tunnel
 
 # 配置 VS Code Remote-SSH，并在 VS Code 中浏览远端目录
 codex-remote vscode --alias autodl-codex
@@ -161,7 +186,7 @@ codex-remote uninstall
 
 ### 提示端口已占用
 
-请先确认是否已在使用 `open`、VS Code Remote-SSH 或手动隧道。退出相应连接后再试。程序不会关闭或复用身份不明的服务。运行 `codex-remote doctor` 查看网络检测结果、代理来源及已保存的远端端口是否占用。正在使用的隧道会显示为占用，这不影响当前连接。若本机代理端口发生变化，重新运行 `codex-remote setup`。
+请先确认是否已在使用 `open`、`tunnel`、VS Code Remote-SSH 或手动隧道。已有对应转发时可直接在远端运行 `codex`。要切换连接，先关闭原有转发再试。程序不会关闭或复用身份不明的服务。运行 `codex-remote doctor` 可检查端口占用。若本机代理端口发生变化，重新运行 `codex-remote setup`。
 
 ## AutoDL 沙箱兼容
 
@@ -184,6 +209,12 @@ codex-remote repair --sandbox-override
 兼容模式允许 Codex 以 SSH 用户的权限修改项目外的文件。使用 root 时尤其需要注意。`on-request` 由 Codex 决定何时询问，不保证每条命令都需要批准。
 
 向导只接受明确的 `y` 或 `yes` 授权。空行或无效输入会重新询问，输入中断会保留原有本地配置。成功保存后，`open` 和 `repair` 会沿用选择。
+
+远端终端只在配置的项目及子目录内为常用的 `codex` 和 `codex resume` 用法自动添加已授权的兼容参数。显式指定沙箱、审批策略或工作目录时尊重你的参数。要撤销兼容模式，在本机运行 `codex-remote repair --sandbox-override=false`，之后重新启动 Codex。
+
+### 恢复对话时出现 `workspace routing discovery timed out`
+
+先检查本机网络和 SSH 转发。等连接恢复后再次运行 `codex resume`。如果知道会话 ID，可以用 `codex resume 会话ID` 直接选择对话。两种方式都需要连通账号服务。
 
 ### 能聊天，但查看目录时工具启动失败
 

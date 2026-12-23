@@ -24,11 +24,19 @@ type fakeProber struct {
 }
 
 type fakeInstaller struct {
-	report       remotepkg.Report
-	err          error
-	calls        int
-	cleanupCalls int
-	options      remotepkg.BootstrapOptions
+	report          remotepkg.Report
+	err             error
+	calls           int
+	cleanupCalls    int
+	options         remotepkg.BootstrapOptions
+	bootstrapConfig config.Config
+	terminalConfigs []config.Config
+	terminalErr     error
+}
+
+func (f *fakeInstaller) ConfigureTerminal(_ context.Context, cfg config.Config, _ io.Writer) error {
+	f.terminalConfigs = append(f.terminalConfigs, cfg)
+	return f.terminalErr
 }
 
 func (f *fakeInstaller) Cleanup(_ context.Context, _ config.Config, _ io.Writer) error {
@@ -40,8 +48,9 @@ type fakeProxyFinder []discovery.Candidate
 
 func (f fakeProxyFinder) Candidates(context.Context) []discovery.Candidate { return f }
 
-func (f *fakeInstaller) Bootstrap(_ context.Context, _ config.Config, options remotepkg.BootstrapOptions, _ io.Writer) (remotepkg.Report, error) {
+func (f *fakeInstaller) Bootstrap(_ context.Context, cfg config.Config, options remotepkg.BootstrapOptions, _ io.Writer) (remotepkg.Report, error) {
 	f.calls++
+	f.bootstrapConfig = cfg
 	f.options = options
 	return f.report, f.err
 }
@@ -121,11 +130,14 @@ func TestVSCodeInstallsSSHConfigAndReportsNextSteps(t *testing.T) {
 	}
 	for _, want := range []string{
 		"autodl-codex", "/root/autodl-tmp", "Remote-SSH",
-		"codex --no-daemon --sandbox danger-full-access --ask-for-approval on-request",
+		"codex resume", "codex-remote tunnel",
 	} {
 		if !strings.Contains(out.String(), want) {
 			t.Errorf("next steps do not contain %q:\n%s", want, out.String())
 		}
+	}
+	if strings.Contains(out.String(), "danger-full-access") {
+		t.Fatal("VS Code should use the installed terminal command, not recommend blanket permission flags")
 	}
 }
 

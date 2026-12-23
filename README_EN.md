@@ -35,6 +35,8 @@ Remote host:
 
 ## Installation
 
+The one-line installers below download the published **rc.5** packages. To try the **rc.6** remote terminal launcher and `codex-remote tunnel`, [build from source](#build-from-source).
+
 ### Windows · PowerShell 5.1 or 7
 
 Paste this line into **PowerShell on your computer** to install the v1.0.0-rc.5 preview. If you need a proxy to reach GitHub, start it first.
@@ -78,6 +80,8 @@ make build
 
 ## First setup
 
+This example shows rc.6. In rc.5, setup ends with a prompt to run `codex-remote open`.
+
 ```bash
 codex-remote --lang en setup
 ```
@@ -89,7 +93,10 @@ codex-remote --lang en setup
 Using this computer’s network. SSH builds the tunnel automatically. No proxy input needed.
 [4/6] Installing and checking remote Codex, ripgrep, and the network adapter…
 ...
-[6/6] ✓ Configuration saved. Run codex-remote open to start.
+[6/6] ✓ Configuration saved.
+Run codex-remote open locally, or follow the steps below to use a remote terminal.
+Keep codex-remote tunnel running locally or reuse an existing SSH forward.
+In a new remote terminal, go to ~/autodl-tmp and run codex, or use codex resume to continue a session.
 ```
 
 Press Enter to accept `~/autodl-tmp` or enter a path on the server. When prompted, open the URL shown by Codex and enter the one-time device code. OpenSSH handles passwords directly.
@@ -102,6 +109,20 @@ codex-remote open
 
 Keep the local terminal open. When a tunnel is needed, `open` manages it for the lifetime of the SSH session.
 
+## Run Codex in a server terminal (rc.6 source build)
+
+New installations configure Bash and Zsh during `setup`. If upgrading from an earlier version, close any connections using the forwarding ports and run `codex-remote repair` once on your computer.
+
+1. **On your computer**, run `codex-remote tunnel` and keep the window open if the server needs your network. Skip this step for direct remote access or an existing SSH forward for this configuration. Multiple terminals can share one tunnel.
+2. **On the server**, open a new SSH or VS Code remote terminal, go to your project and choose a command.
+
+```bash
+codex                # Start a conversation
+codex resume         # Pick a saved conversation
+codex resume --last  # Continue the most recent conversation
+```
+
+Use `codex resume SESSION_ID` for a specific conversation. Starting from your home directory opens the configured project. Other working directories are preserved. In an existing shell, run `source ~/.local/share/codex-remote/env.sh` to load the configuration. Your own aliases and functions take precedence.
 
 ## Commands
 
@@ -117,6 +138,9 @@ codex-remote status
 
 # Launch the remote Codex TUI
 codex-remote open
+
+# Share a tunnel with remote terminals (rc.6 source build)
+codex-remote tunnel
 
 # Configure VS Code Remote-SSH for the remote directory
 codex-remote vscode --alias autodl-codex
@@ -163,7 +187,7 @@ Loopback refers to the machine where the address is used. Leave remote port `178
 
 ### Port already in use
 
-Close the previous `open` session, VS Code Remote-SSH connection or manual tunnel and retry. The tool will not stop or reuse unknown listeners. Run `codex-remote doctor` to check routes, proxy sources and saved remote ports. An active tunnel normally appears as a busy port. If the local proxy port changed, rerun `codex-remote setup`.
+Check for an existing `open` or `tunnel` session, VS Code Remote-SSH connection or manual tunnel. If the correct forward is already active, run `codex` on the server. To switch connections, close the previous forward first. The tool will not stop or reuse unknown listeners. Run `codex-remote doctor` to check ports. If the local proxy port changed, rerun `codex-remote setup`.
 
 ## AutoDL sandbox compatibility
 
@@ -187,26 +211,11 @@ Compatibility mode lets Codex modify files outside the project with the SSH user
 
 The wizard requires an explicit `y` or `yes`. It asks again on blank or invalid input and leaves the local configuration unchanged if input ends unexpectedly. After saving, `open` and `repair` reuse your choice.
 
-
-
-
-
-
+The remote shell applies saved compatibility options only to common `codex` and `codex resume` invocations inside the configured project and its subdirectories. Explicit sandbox, approval and working directory settings take precedence. To turn off compatibility mode, run `codex-remote repair --sandbox-override=false` locally and restart Codex.
 
 ### `workspace routing discovery timed out`
 
-Run:
-
-```bash
-codex-remote repair
-codex-remote open --dry-run
-```
-
-Then check whether the selected local network or proxy is still available and inspect the remote log:
-
-```bash
-ssh ... 'tail -n 100 ~/.local/state/codex-remote/adapter.log'
-```
+Check your network and SSH forward, then retry `codex resume` once the connection recovers. If you know the session ID, use `codex resume SESSION_ID` to select it directly. Both methods require access to the account service.
 
 ### Device-code login is unavailable
 

@@ -29,8 +29,21 @@ func BuildAppServerSSHArgs(cfg config.Config) ([]string, error) {
 	return buildCodexSSHArgs(cfg, codexCommand, false)
 }
 
+// BuildTunnelSSHArgs keeps a forward in the foreground without starting a
+// remote shell or Codex. Direct access needs no SSH process.
+func BuildTunnelSSHArgs(cfg config.Config) ([]string, error) {
+	if cfg.Plan.Mode == route.DirectRemote {
+		return nil, nil
+	}
+	args, _, _, err := connectionArgs(cfg, false, standaloneTunnel, runtime.GOOS)
+	if err != nil {
+		return nil, err
+	}
+	return append(args, "-N", cfg.Target.User+"@"+cfg.Target.Host), nil
+}
+
 func buildCodexSSHArgs(cfg config.Config, codexCommand string, tty bool) ([]string, error) {
-	args, proxyURL, needsAdapter, err := connectionArgs(cfg, tty, false, runtime.GOOS)
+	args, proxyURL, needsAdapter, err := connectionArgs(cfg, tty, attachMaster, runtime.GOOS)
 	if err != nil {
 		return nil, err
 	}
@@ -48,14 +61,22 @@ func BuildSSHCommandArgs(cfg config.Config, command string, tty bool) ([]string,
 	if command == "" {
 		return nil, fmt.Errorf("远端命令不能为空")
 	}
-	args, _, _, err := connectionArgs(cfg, tty, true, runtime.GOOS)
+	args, _, _, err := connectionArgs(cfg, tty, reuseMaster, runtime.GOOS)
 	if err != nil {
 		return nil, err
 	}
 	return append(args, cfg.Target.User+"@"+cfg.Target.Host, command), nil
 }
 
-func connectionArgs(cfg config.Config, tty, reuse bool, goos string) ([]string, string, bool, error) {
+type connectionMode int
+
+const (
+	attachMaster connectionMode = iota
+	reuseMaster
+	standaloneTunnel
+)
+
+func connectionArgs(cfg config.Config, tty bool, mode connectionMode, goos string) ([]string, string, bool, error) {
 	if err := sshcmd.Validate(cfg.Target); err != nil {
 		return nil, "", false, err
 	}
@@ -66,9 +87,14 @@ func connectionArgs(cfg config.Config, tty, reuse bool, goos string) ([]string, 
 		"-o", "ServerAliveInterval=30", "-o", "ServerAliveCountMax=3",
 		"-o", "ExitOnForwardFailure=yes",
 	}
-	if reuse {
+	switch {
+	case mode == reuseMaster:
 		args = append(sshcmd.ConnectionOptionsFor(goos), "-o", "ExitOnForwardFailure=yes")
-	} else if cfg.Plan.Mode != route.DirectRemote && sshcmd.SupportsControlMaster(goos) {
+	case mode == standaloneTunnel && sshcmd.SupportsControlMaster(goos):
+		// Older OpenSSH clients can request a shell despite -N over a mux
+		// connection. Let this foreground process own its forward directly.
+		args = append(args, "-S", "none")
+	case mode == attachMaster && cfg.Plan.Mode != route.DirectRemote && sshcmd.SupportsControlMaster(goos):
 		// Attach to this invocation's port check if available. Do not persist
 		// an interactive session or share a forward with a different process.
 		args = append(args, "-o", sshcmd.ControlPathOption(), "-o", "ControlMaster=no")

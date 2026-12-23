@@ -140,10 +140,9 @@ func (a App) setup(ctx context.Context, args []string, jsonMode bool) int {
 			if jsonMode {
 				return a.fail(true, 3, "sandbox_confirmation_required", a.tr("远端禁止 user namespace；确认风险后使用 --sandbox-override 重新运行", "The remote host blocks user namespaces; review the risk and rerun with --sandbox-override"))
 			}
-			if err := a.confirmSandboxOverride(reader, "setup"); err != nil {
-				return a.fail(false, 3, "sandbox_confirmation_required", err.Error())
+			if code := a.applySandboxConsent(ctx, reader, "setup", installer, &cfg); code != 0 {
+				return code
 			}
-			cfg.UseSandboxOverride = true
 		}
 		if err := config.Save(a.configPath(), cfg); err != nil {
 			return a.fail(jsonMode, 1, "config_save_failed", err.Error())
@@ -157,10 +156,24 @@ func (a App) setup(ctx context.Context, args []string, jsonMode bool) int {
 			fmt.Fprintln(a.output(), a.tr("[4/6] 预览完成，没有安装或写入文件。", "[4/6] Preview complete; no files were installed or written."))
 		} else {
 			fmt.Fprintf(a.output(), a.tr("[5/6] ✓ %s 已登录，远端环境检查通过。\n", "[5/6] ✓ %s is signed in. Remote environment checks passed.\n"), remoteReport.CodexVersion)
-			fmt.Fprintln(a.output(), a.tr("[6/6] ✓ 配置已保存。运行 codex-remote open 即可启动。", "[6/6] ✓ Configuration saved. Run codex-remote open to start."))
+			fmt.Fprintln(a.output(), a.tr("[6/6] ✓ 配置已保存。", "[6/6] ✓ Configuration saved."))
+			a.printTerminalGuide(cfg)
 		}
 	}
 	return 0
+}
+
+func (a App) printTerminalGuide(cfg config.Config) {
+	out := a.output()
+	fmt.Fprintln(out, a.tr("在本机运行 codex-remote open 即可启动，也可以按下面的步骤使用远端终端。", "Run codex-remote open locally, or follow the steps below to use a remote terminal."))
+	if cfg.Plan.Mode != route.DirectRemote {
+		fmt.Fprintln(out, a.tr(
+			"先在本机运行 codex-remote tunnel 并保持窗口打开。已有对应的 SSH 转发时可直接复用。",
+			"Keep codex-remote tunnel running locally or reuse an existing SSH forward."))
+	}
+	fmt.Fprintf(out, a.tr(
+		"新开远端终端，进入 %s 后运行 codex，或用 codex resume 恢复会话。\n",
+		"In a new remote terminal, go to %s and run codex, or use codex resume to continue a session.\n"), displayRemoteDir(cfg.RemoteDir))
 }
 
 func (a App) input() io.Reader {

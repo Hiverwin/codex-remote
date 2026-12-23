@@ -67,36 +67,42 @@ mkdir -p "$HOME/.local/bin" "$DATA" "$STATE"
 	}
 	script.WriteString("PROJECT_DIR=" + dirExpression + "\n")
 	script.WriteString(filesystemCheckScript)
+	script.WriteString(terminalInstall(cfg, dirExpression))
 	script.WriteString(shellEnvironmentScript(cfg, httpPort))
 	script.WriteString(reportScript)
 	return script.String(), nil
 }
 
 func shellEnvironmentScript(cfg config.Config, httpPort int) string {
-	var environment strings.Builder
-	environment.WriteString(`export PATH="$HOME/.local/bin:$PATH"` + "\n")
-	if cfg.Plan.Mode != route.DirectRemote {
-		environment.WriteString(`case "$-:${TERM_PROGRAM:-}" in
-  *i*:vscode)
-  if (
-` + pythonRuntimeScript + `
-    PYTHON_BIN=$(select_python3) || exit 1
-`)
-		environment.WriteString(fmt.Sprintf("    \"$PYTHON_BIN\" -I -B - %d %d %t <<'CODEX_REMOTE_VSCODE'\n", httpPort, cfg.SOCKSPort(), cfg.Plan.Mode != route.ReverseHTTP))
-		environment.WriteString(listenerInspection + vscodeForwardCheck)
-		environment.WriteString(fmt.Sprintf("export HTTP_PROXY=http://127.0.0.1:%d\n", httpPort))
-		environment.WriteString(`export HTTPS_PROXY="$HTTP_PROXY"` + "\n")
-		environment.WriteString(`export http_proxy="$HTTP_PROXY" https_proxy="$HTTPS_PROXY"` + "\n")
-		environment.WriteString(`export NO_PROXY=127.0.0.1,localhost no_proxy=127.0.0.1,localhost` + "\n")
-		environment.WriteString(`  else
-    echo "Codex Remote: 无法确认 SSH 转发或适配器，未启用代理。请重新连接 VS Code Remote-SSH。 / Cannot verify the SSH forward or adapter. Proxy skipped. Reconnect VS Code Remote-SSH." >&2
-  fi
-  ;;
+	var script string
+	environment := `case ":$PATH:" in
+  *":$HOME/.local/bin:"*) ;;
+  *) export PATH="$HOME/.local/bin:$PATH" ;;
 esac
-`)
+case "$-" in *i*) ;; *) return 0 ;; esac
+`
+	if cfg.Plan.Mode != route.DirectRemote {
+		// VS Code retains its integrated-terminal environment. Ordinary SSH
+		// shells load the same verified proxy only inside each Codex process.
+		proxy := "if (\n" + pythonRuntimeScript + `
+    PYTHON_BIN=$(select_python3) || exit 1
+` + fmt.Sprintf("    \"$PYTHON_BIN\" -I -B - %d %d %t <<'CODEX_REMOTE_FORWARD'\n", httpPort, cfg.SOCKSPort(), cfg.Plan.Mode != route.ReverseHTTP) +
+			listenerInspection + terminalForwardCheck +
+			fmt.Sprintf("export HTTP_PROXY=http://127.0.0.1:%d\n", httpPort) + `
+export HTTPS_PROXY="$HTTP_PROXY"
+export http_proxy="$HTTP_PROXY" https_proxy="$HTTPS_PROXY"
+export NO_PROXY=127.0.0.1,localhost no_proxy=127.0.0.1,localhost
+else
+  return 1
+fi
+`
+		script = installFile("$DATA/proxy.sh", "CODEX_REMOTE_PROXY", proxy)
+		environment += `if [ "${TERM_PROGRAM:-}" = vscode ] && ! . "$HOME/.local/share/codex-remote/proxy.sh"; then
+  echo "Codex Remote: 无法确认 SSH 转发或适配器，未启用代理。请重新连接 VS Code Remote-SSH。 / Cannot verify the SSH forward or adapter. Proxy skipped. Reconnect VS Code Remote-SSH." >&2
+fi
+`
 	}
-
-	script := installFile("$DATA/env.sh", "CODEX_REMOTE_ENV", environment.String())
+	script += installFile("$DATA/env.sh", "CODEX_REMOTE_ENV", environment+terminalFunction)
 	script += `install_codex_remote_profile_hook() {
   profile="$1"
   if [ -f "$profile" ] && grep -F '# >>> codex-remote environment >>>' "$profile" >/dev/null 2>&1; then
@@ -114,11 +120,19 @@ CODEX_REMOTE_PROFILE
 }
 install_codex_remote_profile_hook "$HOME/.bashrc"
 install_codex_remote_profile_hook "$HOME/.zshrc"
+# Login Bash reads just the first available login file. Do not create a
+# higher-priority profile that would hide the user's existing initialization.
+for login_profile in "$HOME/.bash_profile" "$HOME/.bash_login" "$HOME/.profile"; do
+  if [ -f "$login_profile" ] || [ "$login_profile" = "$HOME/.profile" ]; then
+    install_codex_remote_profile_hook "$login_profile"
+    break
+  fi
+done
 `
 	return script
 }
 
-const vscodeForwardCheck = `
+const terminalForwardCheck = `
 def ssh_owner(inode):
     for process in proc.glob("[0-9]*"):
         try:
@@ -138,11 +152,15 @@ if needs_socks and status == "free":
                    check=True, env=dict(os.environ, CODEX_REMOTE_RESTART="0"))
     status = check(ssh_owner)
 sys.exit(0 if status == ("managed" if needs_socks else "free") else 1)
-CODEX_REMOTE_VSCODE
+CODEX_REMOTE_FORWARD
   ) >/dev/null 2>&1; then
 `
 
 func installFile(path, marker, content string) string {
+	// A quoted project directory can contain a newline and a delimiter.
+	for strings.Contains(content, marker) {
+		marker += "_"
+	}
 	return "tmp=\"" + path + ".tmp.$$\"\n" +
 		"cat >\"$tmp\" <<'" + marker + "'\n" + content + "\n" + marker + "\n" +
 		"chmod 700 \"$tmp\"\n" +
